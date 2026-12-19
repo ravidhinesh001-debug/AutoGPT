@@ -421,9 +421,10 @@ function setupStepTemplate({ withOpenAI = false, storedOpenAI = false } = {}) {
       HttpResponse.json({
         version: 1,
         nodes: [
-          { input_default: { model_credentials: key } },
-          { input_default: {} },
+          { id: "0", input_default: { model_credentials: key } },
+          { id: "not-a-credential-step", input_default: {} },
         ],
+        credentials_input_schema: stepSchema(true),
       }),
     ),
     http.post(`${PRESET_PATH}/execute`, async ({ request }) => {
@@ -484,12 +485,16 @@ function renderStepTemplate({
     });
   server.use(
     http.get("*/api/graphs/graph-1", async () => {
-      if (pinned) return new HttpResponse(null, { status: 404 });
       await pending;
+      if (pinned) return new HttpResponse(null, { status: 404 });
       const nodes = pending
-        ? [{ input_default: { model_credentials: key } }]
+        ? [{ id: "0", input_default: { model_credentials: key } }]
         : [];
-      return HttpResponse.json({ version: 1, nodes });
+      return HttpResponse.json({
+        version: 1,
+        nodes,
+        credentials_input_schema: stepSchema(true),
+      });
     }),
   );
   renderField(
@@ -514,11 +519,33 @@ function renderStepTemplate({
   return { saves, client, key, executions };
 }
 
+test("only the credentials section waits for a pinned workflow version", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  renderStepTemplate({ pinned: true, pending });
+  try {
+    const name = await screen.findByDisplayValue("With step");
+    await userEvent.type(name, " edited");
+    expect(
+      screen
+        .getByRole("button", { name: "Start task from template" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(screen.getByText("Loading task credentials…")).toBeDefined();
+  } finally {
+    release();
+  }
+  await screen.findByText("Failed to load the template’s workflow version");
+  expect(screen.getByDisplayValue("With step edited")).toBeDefined();
+});
+
 test("an unavailable pinned version keeps template edits and deletion available", async () => {
   const { saves } = renderStepTemplate({ pinned: true });
   expect(await screen.findByText("Task Credentials")).toBeDefined();
   expect(
-    screen.getByText("Failed to load the template’s workflow version"),
+    await screen.findByText("Failed to load the template’s workflow version"),
   ).toBeDefined();
   const name = await screen.findByDisplayValue("With step");
   await userEvent.type(name, " edited");
@@ -646,15 +673,133 @@ test("waits for the step's provider before offering a personal fallback", async 
   );
 });
 
+function stepSchema(...required: boolean[]) {
+  return {
+    properties: {
+      llm: {
+        credential_bindings: required.map((needed, i) => ({
+          node_id: String(i),
+          field_name: "model_credentials",
+          required: needed,
+        })),
+      },
+    },
+  };
+}
+
+test("two saved keys cannot cover a third required step without a key", async () => {
+  const { render, key, executions } = setupStepTemplate({ withOpenAI: true });
+  server.use(
+    http.get("*/api/graphs/graph-1", () =>
+      HttpResponse.json({
+        version: 1,
+        credentials_input_schema: stepSchema(true, true, true),
+        nodes: [
+          { id: "0", input_default: { model_credentials: key } },
+          {
+            id: "1",
+            input_default: {
+              model_credentials: { ...key, provider: "openai", id: "personal" },
+            },
+          },
+          { id: "2", input_default: { unrelated_credentials: key } },
+        ],
+      }),
+    ),
+  );
+  const { result } = render();
+  await waitFor(() => expect(result.current.name).toBe("With step"));
+  await waitFor(() =>
+    expect(result.current.isLoadingNodeCredentials).toBe(false),
+  );
+  expect(result.current.usesStepKeys.has("llm")).toBe(false);
+  expect(result.current.canStart).toBe(false);
+  act(() => result.current.handleStartTask());
+  expect(executions).toHaveLength(0);
+  act(() => result.current.setCredentialValue("llm", key));
+  expect(result.current.canStart).toBe(true);
+});
+
+test("a key on one step never fills an optional step in a sub-workflow", async () => {
+  const { render, key, executions } = setupStepTemplate();
+  server.use(
+    http.get("*/api/graphs/graph-1", () =>
+      HttpResponse.json({
+        version: 1,
+        credentials_input_schema: stepSchema(true, false),
+        nodes: [{ id: "0", input_default: { model_credentials: key } }],
+        sub_graphs: [{ nodes: [{ id: "1", input_default: {} }] }],
+      }),
+    ),
+  );
+  const { result } = render();
+  await waitFor(() => expect(result.current.canStart).toBe(true));
+  expect(result.current.usesStepKeys.has("llm")).toBe(true);
+  act(() => result.current.handleStartTask());
+  await waitFor(() =>
+    expect(executions).toEqual([{ step_credential_fields: ["llm"] }]),
+  );
+});
+
+test("a newly stored key cannot silently override separate step keys", async () => {
+  const { render, key, executions, client } = setupStepTemplate({
+    withOpenAI: true,
+  });
+  server.use(
+    http.get("*/api/graphs/graph-1", () =>
+      HttpResponse.json({
+        version: 1,
+        credentials_input_schema: stepSchema(true, true),
+        nodes: [
+          { id: "0", input_default: { model_credentials: key } },
+          {
+            id: "1",
+            input_default: {
+              model_credentials: { ...key, provider: "openai", id: "personal" },
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  const { result } = render();
+  await waitFor(() =>
+    expect(result.current.usesStepKeys.has("llm")).toBe(true),
+  );
+  server.use(
+    http.get(PRESET_PATH, () =>
+      HttpResponse.json({
+        id: "preset-1",
+        name: "With step",
+        graph_id: "graph-1",
+        graph_version: 1,
+        inputs: {},
+        credentials: { llm: key },
+      }),
+    ),
+  );
+  await act(async () => {
+    await client.refetchQueries();
+  });
+  await waitFor(() =>
+    expect(result.current.template?.credentials.llm).toEqual(key),
+  );
+  expect(result.current.canStart).toBe(false);
+  act(() => result.current.handleStartTask());
+  expect(executions).toHaveLength(0);
+});
+
 test("starting with distinct step keys sends no shared override until the user picks one", async () => {
   const { render, key, executions } = setupStepTemplate({ withOpenAI: true });
   server.use(
     http.get("*/api/graphs/graph-1", () =>
       HttpResponse.json({
         version: 1,
+        credentials_input_schema: stepSchema(true, true),
         nodes: [
-          { input_default: { model_credentials: key } },
+          { id: "0", input_default: { model_credentials: key } },
           {
+            id: "1",
             input_default: {
               model_credentials: { ...key, provider: "openai", id: "personal" },
             },
@@ -671,13 +816,18 @@ test("starting with distinct step keys sends no shared override until the user p
   expect(result.current.canStart).toBe(true);
   expect(result.current.fallbackProviderFor("llm")).toBeUndefined();
   act(() => result.current.handleStartTask());
-  await waitFor(() => expect(executions).toEqual([{}]));
+  await waitFor(() =>
+    expect(executions).toEqual([{ step_credential_fields: ["llm"] }]),
+  );
   act(() => result.current.setCredentialValue("llm", undefined));
   expect(result.current.canStart).toBe(false);
   act(() => result.current.setCredentialValue("llm", key));
   act(() => result.current.handleStartTask());
   await waitFor(() =>
-    expect(executions).toEqual([{}, { credential_inputs: { llm: key } }]),
+    expect(executions).toEqual([
+      { step_credential_fields: ["llm"] },
+      { credential_inputs: { llm: key } },
+    ]),
   );
 });
 
@@ -788,8 +938,8 @@ test("a late step key cannot replace a provider chosen while loading", async () 
   });
   const { client, key } = renderStepTemplate({ pending });
   const graphKey = getGetV1GetSpecificGraphQueryKey("graph-1", { version: 1 });
-  const provider = await screen.findByRole("combobox", { name: "Provider" });
   try {
+    const provider = await screen.findByRole("combobox", { name: "Provider" });
     expect(provider.textContent).toBe("Choose a provider");
     await userEvent.click(provider);
     await userEvent.click(

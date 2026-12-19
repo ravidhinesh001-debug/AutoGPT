@@ -5,6 +5,7 @@ import {
 import { LibraryAgent } from "@/app/api/__generated__/models/libraryAgent";
 import { okData } from "@/app/api/helpers";
 import {
+  getBoundStepInputs,
   getSavedNodeCredentials,
   getStepInputs,
 } from "@/components/contextual/CredentialsInput/components/CredentialsGroupedView/node-credentials";
@@ -16,7 +17,10 @@ const NO_NODE_CREDENTIALS: CredentialsMetaInput[] = [];
 function selectNodeCredentials(response: getV1GetSpecificGraphResponse) {
   const graph = okData(response);
   const graphs = graph ? [graph, ...(graph.sub_graphs ?? [])] : [];
-  return getSavedNodeCredentials(getStepInputs(graphs));
+  return {
+    nodeCredentials: getSavedNodeCredentials(getStepInputs(graphs)),
+    stepInputs: getBoundStepInputs(graphs, graph?.credentials_input_schema),
+  };
 }
 
 /**
@@ -48,7 +52,8 @@ export function useSavedNodeCredentials(
   const hasNodeCredentialsError = enabled && isError && data === undefined;
 
   return {
-    nodeCredentials: data ?? NO_NODE_CREDENTIALS,
+    nodeCredentials: data?.nodeCredentials ?? NO_NODE_CREDENTIALS,
+    stepInputs: data?.stepInputs,
     isLoadingNodeCredentials: enabled && isPending,
     hasNodeCredentialsError,
     isRetryingNodeCredentials: hasNodeCredentialsError && isFetching,

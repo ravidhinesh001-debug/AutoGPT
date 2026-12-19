@@ -4444,6 +4444,28 @@ def test_codegen_with_linked_transport_does_not_assume_schema_default():
     }
 
 
+def test_multi_provider_bindings_keep_empty_and_optional_inputs():
+    required = _node("required", CODEX_CODEGEN_BLOCK_ID, {"prompt": "hi"})
+    optional = _node("optional", CODEX_CODEGEN_BLOCK_ID, {"prompt": "hi"})
+    optional.metadata = {"credentials_optional": True}
+    graph = _graph_with([required, optional])
+    graph.links = [
+        Link(
+            source_id="source",
+            sink_id=node.id,
+            source_name="value",
+            sink_name="transport",
+        )
+        for node in graph.nodes
+    ]
+
+    fields = graph.credentials_input_schema["properties"]
+    assert fields["codex-openai_api_key-oauth2_credentials"]["credential_bindings"] == [
+        {"node_id": "optional", "field_name": "credentials", "required": False},
+        {"node_id": "required", "field_name": "credentials", "required": True},
+    ]
+
+
 def test_codegen_with_explicit_openai_transport_matches_default_case():
     graph = _graph_with(
         [

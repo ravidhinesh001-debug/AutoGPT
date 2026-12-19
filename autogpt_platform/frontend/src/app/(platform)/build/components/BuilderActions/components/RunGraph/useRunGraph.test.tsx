@@ -102,6 +102,9 @@ import { useRunGraph } from "./useRunGraph";
 describe("useRunGraph", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    graphLoad.showsSavedGraph.mockReset().mockReturnValue(false);
+    graphLoad.isSaveCancelled.mockReset().mockReturnValue(false);
+    graphLoad.waitForLoadedGraph.mockReset();
     mockExecuteGraph.mockResolvedValue({
       status: 200,
       data: { id: "run-1", graph_id: "graph-1" },

@@ -135,6 +135,29 @@ def test_create_preset_from_run_without_saved_credentials_returns_400(
     assert "can't be turned into a preset" in response.json()["detail"]
 
 
+def test_execute_rejects_a_new_preset_override_for_saved_step_keys(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    app.dependency_overrides[enforce_payment_paywall] = lambda: None
+    routes = "backend.api.features.library.routes.presets"
+    mocker.patch(
+        f"{routes}.db.get_preset",
+        new_callable=AsyncMock,
+        return_value=mocker.MagicMock(
+            credentials={"llm": {"id": "new"}}, webhook_id=None, webhook=None
+        ),
+    )
+    add = mocker.patch(f"{routes}.add_graph_execution", new_callable=AsyncMock)
+
+    response = client.post(
+        "/presets/p-1/execute", json={"step_credential_fields": ["llm"]}
+    )
+
+    assert response.status_code == 409
+    assert "Template credentials changed" in response.json()["detail"]
+    add.assert_not_awaited()
+
+
 def test_execute_a_webhook_triggered_preset_returns_400(
     mocker: pytest_mock.MockFixture,
 ) -> None:

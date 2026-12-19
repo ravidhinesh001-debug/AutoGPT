@@ -36,7 +36,7 @@ export function RunCredentialField({
         placeholder={usesStepKeys ? "Use saved step keys" : "Choose a provider"}
         options={providers.map((value) => ({
           value,
-          label: toDisplayName(value),
+          label: value === "openai" ? "OpenAI" : toDisplayName(value),
         }))}
         value={provider ?? ""}
         onValueChange={(next) => {

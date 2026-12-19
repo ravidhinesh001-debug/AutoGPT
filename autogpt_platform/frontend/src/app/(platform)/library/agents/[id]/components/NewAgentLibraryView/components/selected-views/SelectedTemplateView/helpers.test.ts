@@ -1,8 +1,67 @@
 import { expect, test } from "vitest";
-import { getTemplateCredentials, getTemplateFields } from "./helpers";
+import {
+  fallbackProviderFor,
+  getTemplateCredentials,
+  getTemplateFields,
+} from "./helpers";
+import { getStepCredentialChoice } from "@/components/contextual/CredentialsInput/components/CredentialsGroupedView/node-credentials";
+import type { CredentialsProvidersContextType } from "@/providers/agent-credentials/credentials-provider";
 
 const key = { id: "saved", provider: "openai", type: "api_key" } as const;
 const field = { credentials_provider: ["openai", "anthropic"] };
+const platform = {
+  ...key,
+  provider: "anthropic",
+  id: "system",
+  is_system: true,
+};
+const providers = {
+  openai: { savedCredentials: [key] },
+  anthropic: { savedCredentials: [platform] },
+} as unknown as CredentialsProvidersContextType;
+
+test("a refused platform key cannot satisfy distinct step assignments", () => {
+  const schema = { ...field, refuses_platform_credentials: true };
+  expect(
+    getStepCredentialChoice(schema, [key, platform], providers),
+  ).toBeUndefined();
+});
+
+test("an explicit provider wins while automatic fallback waits for saved keys", () => {
+  expect(
+    fallbackProviderFor({ provider: "anthropic" }, field, providers, true),
+  ).toBe("anthropic");
+  expect(
+    fallbackProviderFor(undefined, field, providers, true),
+  ).toBeUndefined();
+  expect(fallbackProviderFor(undefined, field, providers, false)).toBe(
+    "openai",
+  );
+});
+
+test("an unavailable step key or missing binding metadata requires an explicit choice", () => {
+  const args = {
+    draft: {},
+    providers,
+    nodeCredentials: [key],
+    ...getTemplateFields(schema, {}),
+  };
+  const stepInputs = new Map([
+    [
+      "llm",
+      [
+        { required: true, credential: key },
+        { required: true, credential: { ...key, id: "removed" } },
+      ],
+    ],
+  ]);
+  for (const inputs of [stepInputs, undefined]) {
+    const result = getTemplateCredentials({ ...args, stepInputs: inputs });
+    expect(result.canStart).toBe(false);
+    expect(result.incompleteFields.has("llm")).toBe(true);
+    expect(result.runCredentials).toEqual({});
+  }
+});
 const schema = {
   required: ["llm"],
   properties: { llm: field },

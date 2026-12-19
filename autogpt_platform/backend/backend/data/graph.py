@@ -719,6 +719,30 @@ def _mappable_discriminator_default(
     return default if default in mapping else None
 
 
+def _credential_bindings(
+    nodes: Mapping[str, Node], node_field_pairs: Iterable[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """Keep the exact input slots, including empty ones, without exposing keys."""
+    bindings = []
+    for node_id, field_name in sorted(node_field_pairs):
+        node = nodes.get(node_id)
+        required = True
+        if node is not None:
+            schema = node.block.input_schema
+            field = schema.get_credentials_fields_info().get(field_name)
+            # Match the executor's missing-credential check for saved inputs.
+            required = (
+                not node.credentials_optional
+                and node.block.block_type != BlockType.MCP_TOOL
+                and field_name in schema.get_required_fields()
+                and not (field and field.credential_reference_only)
+            )
+        bindings.append(
+            {"node_id": node_id, "field_name": field_name, "required": required}
+        )
+    return bindings
+
+
 def _refuses_platform_credentials(
     nodes: Mapping[str, Node], node_field_pairs: Iterable[tuple[str, str]]
 ) -> bool:
@@ -846,6 +870,10 @@ class GraphModel(Graph, GraphMeta):
             )
             if _refuses_platform_credentials(nodes_by_id, node_field_pairs):
                 field_schema["refuses_platform_credentials"] = True
+            if is_required and len(providers) > 1:
+                field_schema["credential_bindings"] = _credential_bindings(
+                    nodes_by_id, node_field_pairs
+                )
 
             # Ensure field schema is well-formed
             CredentialsMetaInput.validate_credentials_field_schema(

@@ -19,10 +19,10 @@ import { useContext, useRef, useState } from "react";
 import { CredentialsProvidersContext } from "@/providers/agent-credentials/credentials-provider";
 import {
   type CredentialDraft,
+  fallbackProviderFor,
   getTemplateCredentials,
   getTemplateFields,
 } from "./helpers";
-import { findOwnCredentialProvider } from "@/components/contextual/CredentialsInput/components/CredentialsGroupedView/node-credentials";
 import { useSavedNodeCredentials } from "../../modals/RunAgentModal/useSavedNodeCredentials";
 import { useVersionAgent } from "../shared/useVersionAgent";
 import {
@@ -95,6 +95,7 @@ export function useSelectedTemplateView({
   const { fields, required, awaitingStepKeys } = templateFields;
   const {
     nodeCredentials,
+    stepInputs,
     hasNodeCredentialsError,
     retryNodeCredentials,
     isRetryingNodeCredentials,
@@ -110,6 +111,8 @@ export function useSelectedTemplateView({
     displayedCredentials,
     clearedFields,
     usesStepKeys,
+    stepKeysChanged,
+    incompleteFields,
     needsCredentialSave,
     canStart: credentialsReady,
   } = getTemplateCredentials({
@@ -117,23 +120,21 @@ export function useSelectedTemplateView({
     draft: credentialDraft,
     stored: query.data?.credentials,
     nodeCredentials,
+    stepInputs,
     providers,
   });
   const canStart = (!agent || !!version.versionAgent) && credentialsReady;
 
-  function fallbackProviderFor(key: string) {
-    const choice = credentialDraft[key];
-    if (choice) return choice.provider;
-    // Mounting a picker can select its only key before the saved one arrives.
-    if (
+  function providerFor(key: string) {
+    return fallbackProviderFor(
+      credentialDraft[key],
+      fields[key],
+      providers,
       usesStepKeys.has(key) ||
-      (awaitingStepKeys.includes(key) &&
-        (isLoadingNodeCredentials || hasNodeCredentialsError))
-    ) {
-      return undefined;
-    }
-    const field = fields[key];
-    return field && findOwnCredentialProvider(field, providers);
+        incompleteFields.has(key) ||
+        (awaitingStepKeys.includes(key) &&
+          (isLoadingNodeCredentials || hasNodeCredentialsError)),
+    );
   }
 
   function seedForm(preset: LibraryAgentPreset, source: "load" | "save") {
@@ -304,6 +305,9 @@ export function useSelectedTemplateView({
       data: {
         inputs: inputsChanged ? storedInputs : undefined,
         credential_inputs: credentialsChanged ? runCredentials : undefined,
+        step_credential_fields: usesStepKeys.size
+          ? [...usesStepKeys]
+          : undefined,
       },
     });
   }
@@ -343,16 +347,18 @@ export function useSelectedTemplateView({
     versionAgent: version.versionAgent,
     requiredCredentials: required,
     usesStepKeys,
+    stepKeysChanged,
     needsCredentialSave,
     hasNodeCredentialsError,
     retryNodeCredentials,
     isRetryingNodeCredentials,
     isLoadingNodeCredentials,
-    fallbackProviderFor,
+    fallbackProviderFor: providerFor,
     clearedFields,
     hasVersionError: version.hasError,
     retryVersion: version.isRetrying ? undefined : version.retry,
-    isLoading: query.isLoading || version.isLoading,
+    isLoading: query.isLoading,
+    isLoadingVersion: version.isLoading,
     error: query.error || httpError,
     name,
     setName,

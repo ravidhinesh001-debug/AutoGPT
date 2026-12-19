@@ -16,7 +16,48 @@ export interface CredentialFieldSchema {
 }
 
 interface GraphSteps {
-  nodes?: Array<{ input_default?: Record<string, unknown> }>;
+  nodes?: Array<{ id?: string; input_default?: Record<string, unknown> }>;
+}
+
+interface CredentialBinding {
+  node_id: string;
+  field_name: string;
+  required: boolean;
+}
+
+export type StepInputs = Map<
+  string,
+  { required: boolean; credential?: CredentialsMetaInput }[]
+>;
+
+/** A field can span sub-workflows and several inputs on the same step. */
+export function getBoundStepInputs(
+  graphs: GraphSteps[],
+  schema?: Record<string, unknown>,
+): StepInputs {
+  const fields = schema?.properties as
+    | Record<string, { credential_bindings?: CredentialBinding[] }>
+    | undefined;
+  const inputs = new Map(
+    graphs.flatMap((graph) =>
+      (graph.nodes ?? []).map((node) => [node.id, node.input_default] as const),
+    ),
+  );
+  const result: StepInputs = new Map();
+  for (const [key, field] of Object.entries(fields ?? {})) {
+    if (!field.credential_bindings?.length) continue;
+    result.set(
+      key,
+      field.credential_bindings.map(({ node_id, field_name, required }) => {
+        const value = inputs.get(node_id)?.[field_name];
+        return {
+          required,
+          credential: isCredentialsMetaInput(value) ? value : undefined,
+        };
+      }),
+    );
+  }
+  return result;
 }
 
 interface UserChoiceArgs {

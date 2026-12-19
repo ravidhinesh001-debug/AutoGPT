@@ -408,6 +408,36 @@ test("a builder run's LLM field, open to several providers, starts on the step's
   expect(await runAndGetKey(executeBodies, LLM_FIELD)).toBe(USER_OPENAI_KEY.id);
 });
 
+test("Manual Run waits for a required key after switching providers", async () => {
+  const bodies = mockBuilderRun({
+    stepKeys: [USER_OPENAI_KEY],
+    field: LLM_FIELD,
+    fieldSchema: LLM_FIELD_SCHEMA,
+    savedCredentials: [USER_OPENAI_KEY, OPENAI_PLATFORM_KEY],
+    systemProviders: ["openai"],
+  });
+  renderRunDialog();
+  await expectPickerOn(USER_OPENAI_KEY, LLM_PICKER);
+  const run = screen.getByRole("button", { name: "Manual Run" });
+  expect(run.hasAttribute("disabled")).toBe(false);
+  await userEvent.click(screen.getByRole("combobox", { name: "Provider" }));
+  await userEvent.click(
+    await screen.findByRole("option", { name: "Anthropic" }),
+  );
+  expect(run.hasAttribute("disabled")).toBe(true);
+  await userEvent.click(run);
+  expect(bodies).toHaveLength(0);
+  await userEvent.click(screen.getByRole("combobox", { name: "Provider" }));
+  await userEvent.click(
+    await screen.findByRole("option", { name: /^openai$/i }),
+  );
+  await userEvent.selectOptions(
+    await screen.findByRole("combobox", { name: LLM_PICKER }),
+    USER_OPENAI_KEY.id,
+  );
+  expect(await runAndGetKey(bodies, LLM_FIELD)).toBe(USER_OPENAI_KEY.id);
+});
+
 test("a reopened builder dialog keeps None on an optional field", async () => {
   // No platform key, and two keys of the user's, so nothing picks one itself
   const executeBodies = mockBuilderRun({

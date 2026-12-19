@@ -146,7 +146,18 @@ export const useRunInputDialog = ({
     return new Set<string>(credentialsSchema?.required || []);
   }, [credentialsSchema]);
 
+  const canRun = credentialFields.every(([key, field]) => {
+    if (!requiredCredentials.has(key)) return true;
+    const selected = credentialValues[key];
+    return (
+      !!selected?.id &&
+      (!field.credentials_provider?.length ||
+        field.credentials_provider.includes(selected.provider))
+    );
+  });
+
   const handleManualRun = async () => {
+    if (!canRun) return;
     // Filter out incomplete credentials (those without a valid id)
     // RJSF auto-populates const values (provider, type) but not id field
     const validCredentials = Object.fromEntries(
@@ -188,6 +199,7 @@ export const useRunInputDialog = ({
     clearedFields,
     inputValues,
     credentialValues,
+    canRun,
     isExecutingGraph,
     handleInputChange,
     handleCredentialChange,

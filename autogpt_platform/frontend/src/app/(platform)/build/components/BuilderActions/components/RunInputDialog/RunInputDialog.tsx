@@ -35,6 +35,7 @@ export const RunInputDialog = ({
     requiredCredentials,
     nodeCredentials,
     clearedFields,
+    canRun,
     handleManualRun,
     handleInputChange,
     openCronSchedulerDialog,
@@ -130,6 +131,7 @@ export const RunInputDialog = ({
                   size="large"
                   className="group h-fit min-w-0 px-10"
                   onClick={handleManualRun}
+                  disabled={!canRun}
                   loading={isExecutingGraph}
                   data-id="run-input-manual-run-button"
                 >

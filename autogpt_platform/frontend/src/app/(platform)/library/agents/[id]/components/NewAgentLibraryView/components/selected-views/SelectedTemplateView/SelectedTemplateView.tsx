@@ -2,6 +2,7 @@
 
 import type { GraphExecutionMeta } from "@/app/api/__generated__/models/graphExecutionMeta";
 import type { LibraryAgent } from "@/app/api/__generated__/models/libraryAgent";
+import type { BlockIOCredentialsSubSchema } from "@/lib/autogpt-server-api/types";
 import { Text } from "@/components/atoms/Text/Text";
 import { Input } from "@/components/atoms/Input/Input";
 import { ErrorCard } from "@/components/molecules/ErrorCard/ErrorCard";
@@ -41,6 +42,7 @@ export function SelectedTemplateView({
   const {
     template,
     isLoading,
+    isLoadingVersion,
     error,
     name,
     setName,
@@ -59,6 +61,7 @@ export function SelectedTemplateView({
     versionAgent,
     requiredCredentials,
     usesStepKeys,
+    stepKeysChanged,
     needsCredentialSave,
     hasNodeCredentialsError,
     retryNodeCredentials,
@@ -194,8 +197,21 @@ export function SelectedTemplateView({
               </RunDetailCard>
             )}
 
-            {(hasVersionError || credentialFields.length > 0) && (
+            {(isLoadingVersion ||
+              hasVersionError ||
+              credentialFields.length > 0) && (
               <RunDetailCard title="Task Credentials">
+                {isLoadingVersion && (
+                  <Text variant="body-sm" role="status">
+                    Loading task credentials…
+                  </Text>
+                )}
+                {stepKeysChanged && (
+                  <Text variant="body-sm" role="status">
+                    Template credentials changed. Reload the template or choose
+                    a key before starting.
+                  </Text>
+                )}
                 {hasVersionError && (
                   <ErrorCard
                     context="task credentials"
@@ -238,7 +254,10 @@ export function SelectedTemplateView({
                         setCredentialValue(key, { provider })
                       }
                       schema={
-                        { ...inputSubSchema, discriminator: undefined } as any
+                        {
+                          ...inputSubSchema,
+                          discriminator: undefined,
+                        } as BlockIOCredentialsSubSchema
                       }
                       selectedCredentials={
                         Object.hasOwn(credentials, key)
