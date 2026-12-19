@@ -579,19 +579,10 @@ class BaseGraph(GraphBaseMeta):
                     )
                 if not credentials_optional and (
                     field_name in block_required
-                    or (
-                        discriminator_is_linked
-                        and bool(field_info.credential_free_discriminator_values)
-                        and any(
-                            field_info.requires_credentials(value)
-                            for value in field_info.discriminator_mapping or {}
-                        )
-                    )
-                    or (
-                        required_discriminator_value is not None
-                        and field_info.requires_credentials(
-                            required_discriminator_value
-                        )
+                    or _route_requires_credentials(
+                        field_info,
+                        discriminator_is_linked,
+                        required_discriminator_value,
                     )
                 ):
                     required_map[node.id] = True
@@ -719,8 +710,22 @@ def _mappable_discriminator_default(
     return default if default in mapping else None
 
 
+def _route_requires_credentials(
+    field: CredentialsFieldInfo, linked: bool, value: Any
+) -> bool:
+    """A linked model can take a route requiring a key even with a null default."""
+    if linked:
+        return bool(field.credential_free_discriminator_values) and any(
+            field.requires_credentials(option)
+            for option in field.discriminator_mapping or {}
+        )
+    return value is not None and field.requires_credentials(value)
+
+
 def _credential_bindings(
-    nodes: Mapping[str, Node], node_field_pairs: Iterable[tuple[str, str]]
+    nodes: Mapping[str, Node],
+    node_field_pairs: Iterable[tuple[str, str]],
+    linked_inputs: set[tuple[str, str]],
 ) -> list[dict[str, Any]]:
     """Keep the exact input slots, including empty ones, without exposing keys."""
     bindings = []
@@ -730,11 +735,17 @@ def _credential_bindings(
         if node is not None:
             schema = node.block.input_schema
             field = schema.get_credentials_fields_info().get(field_name)
-            # Match the executor's missing-credential check for saved inputs.
+            route_required = False
+            if field and (discriminator := field.discriminator):
+                linked = (node_id, sanitize_pin_name(discriminator)) in linked_inputs
+                value = node.input_default.get(discriminator)
+                if value is None and not linked:
+                    value = schema.get_field_schema(discriminator).get("default")
+                route_required = _route_requires_credentials(field, linked, value)
             required = (
                 not node.credentials_optional
                 and node.block.block_type != BlockType.MCP_TOOL
-                and field_name in schema.get_required_fields()
+                and (field_name in schema.get_required_fields() or route_required)
                 and not (field and field.credential_reference_only)
             )
         bindings.append(
@@ -806,6 +817,11 @@ class GraphModel(Graph, GraphMeta):
         nodes_by_id = {
             node.id: node for graph in (self, *self.sub_graphs) for node in graph.nodes
         }
+        linked_inputs = {
+            (link.sink_id, sanitize_pin_name(link.sink_name))
+            for graph in (self, *self.sub_graphs)
+            for link in graph.links
+        }
 
         for agg_field_key, (
             field_info,
@@ -872,7 +888,7 @@ class GraphModel(Graph, GraphMeta):
                 field_schema["refuses_platform_credentials"] = True
             if is_required and len(providers) > 1:
                 field_schema["credential_bindings"] = _credential_bindings(
-                    nodes_by_id, node_field_pairs
+                    nodes_by_id, node_field_pairs, linked_inputs
                 )
 
             # Ensure field schema is well-formed

@@ -688,7 +688,7 @@ function stepSchema(...required: boolean[]) {
 }
 
 test("two saved keys cannot cover a third required step without a key", async () => {
-  const { render, key, executions } = setupStepTemplate({ withOpenAI: true });
+  const { render, key, client } = setupStepTemplate({ withOpenAI: true });
   server.use(
     http.get("*/api/graphs/graph-1", () =>
       HttpResponse.json({
@@ -715,7 +715,7 @@ test("two saved keys cannot cover a third required step without a key", async ()
   expect(result.current.usesStepKeys.has("llm")).toBe(false);
   expect(result.current.canStart).toBe(false);
   act(() => result.current.handleStartTask());
-  expect(executions).toHaveLength(0);
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
   act(() => result.current.setCredentialValue("llm", key));
   expect(result.current.canStart).toBe(true);
 });
@@ -742,7 +742,7 @@ test("a key on one step never fills an optional step in a sub-workflow", async (
 });
 
 test("a newly stored key cannot silently override separate step keys", async () => {
-  const { render, key, executions, client } = setupStepTemplate({
+  const { render, key, client } = setupStepTemplate({
     withOpenAI: true,
   });
   server.use(
@@ -786,7 +786,7 @@ test("a newly stored key cannot silently override separate step keys", async () 
   );
   expect(result.current.canStart).toBe(false);
   act(() => result.current.handleStartTask());
-  expect(executions).toHaveLength(0);
+  expect(client.getMutationCache().getAll()).toHaveLength(0);
 });
 
 test("starting with distinct step keys sends no shared override until the user picks one", async () => {

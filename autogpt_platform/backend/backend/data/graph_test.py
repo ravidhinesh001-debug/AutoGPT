@@ -4806,6 +4806,10 @@ def test_linked_llm_model_preserves_required_legacy_credential_slot():
         "aiml_api-anthropic-groq-llama_api-ollama-open_router-openai-v0_api_key_credentials"
     ]
     assert next(iter(slots.values()))[2] is True
+    field = graph.credentials_input_schema["properties"][next(iter(slots))]
+    assert field["credential_bindings"] == [
+        {"node_id": "n1", "field_name": "credentials", "required": True}
+    ]
 
 
 def _graph(name: str, graph_id: str | None = None, **kwargs) -> Graph:
