@@ -190,6 +190,9 @@ function getInputSummary(toolName: string, input: unknown): string | null {
   }
 }
 
+// A pasted script can run to thousands of lines; the hover shows the start.
+export const MAX_HOVER_CHARS = 2000;
+
 export function truncate(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   return text.slice(0, maxLen).trimEnd() + "\u2026";
@@ -247,10 +250,13 @@ function _isDeepWebSearch(part: ToolUIPart): boolean {
 export function getAnimationText(
   part: ToolUIPart,
   category: ToolCategory,
+  // The inline line is cut to 60 characters; pass Infinity for the whole text
+  // (the hover shows it).
+  summaryLimit = 60,
 ): string {
   const toolName = extractToolName(part);
   const summary = getInputSummary(toolName, part.input);
-  const shortSummary = summary ? truncate(summary, 60) : null;
+  const shortSummary = summary ? truncate(summary, summaryLimit) : null;
 
   switch (part.state) {
     case "input-streaming":

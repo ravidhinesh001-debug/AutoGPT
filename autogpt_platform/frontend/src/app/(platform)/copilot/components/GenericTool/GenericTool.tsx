@@ -26,6 +26,7 @@ import {
   extractToolName,
   getAnimationText,
   getToolCategory,
+  MAX_HOVER_CHARS,
   truncate,
 } from "./helpers";
 import {
@@ -48,6 +49,12 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/atoms/Icon/Icon";
 import { Text } from "@/components/atoms/Text/Text";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipPortal,
+  TooltipTrigger,
+} from "@/components/atoms/Tooltip/BaseTooltip";
 
 interface Props {
   part: ToolUIPart;
@@ -802,6 +809,10 @@ export function GenericTool({ part }: Props) {
     part.state === "input-streaming" || part.state === "input-available";
   const isError = part.state === "output-error";
   const text = getAnimationText(part, category);
+  // The line is cut to 60 characters; the hover shows the rest. Only when it
+  // was actually cut, so a short line doesn't repeat itself in a tooltip.
+  const fullText = getAnimationText(part, category, Infinity);
+  const isCut = fullText !== text;
 
   const output = parseOutput(part.output);
   const hasOutput =
@@ -832,11 +843,35 @@ export function GenericTool({ part }: Props) {
           isStreaming={isStreaming}
           isError={isError}
         />
-        <MorphingTextAnimation
-          text={text}
-          animate={isStreaming}
-          className={cn("min-w-0 flex-1", isError ? "text-error" : undefined)}
-        />
+        {isCut ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div className="min-w-0 flex-1">
+                <MorphingTextAnimation
+                  text={text}
+                  animate={isStreaming}
+                  className={isError ? "text-error" : undefined}
+                />
+              </div>
+            </TooltipTrigger>
+            <TooltipPortal>
+              <TooltipContent
+                side="top"
+                align="start"
+                className="max-w-md break-all whitespace-pre-wrap"
+                data-testid="tool-full-text"
+              >
+                {truncate(fullText, MAX_HOVER_CHARS)}
+              </TooltipContent>
+            </TooltipPortal>
+          </Tooltip>
+        ) : (
+          <MorphingTextAnimation
+            text={text}
+            animate={isStreaming}
+            className={cn("min-w-0 flex-1", isError ? "text-error" : undefined)}
+          />
+        )}
       </div>
 
       {showAccordion && accordionData ? (
