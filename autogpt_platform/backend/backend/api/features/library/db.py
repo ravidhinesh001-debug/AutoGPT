@@ -67,6 +67,7 @@ from backend.util.url_redaction import mask_credential
 from . import model as library_model
 from ._add_to_library import (
     add_graph_to_library,
+    normalize_custom_name,
     resolve_graph_model_for_library,
     resolve_store_version_for_library,
     restore_existing_library_agent,
@@ -1497,6 +1498,7 @@ async def add_store_agent_to_library(
     track_listing_added: bool = True,
     organization_id: str | None = None,
     team_id: str | None = None,
+    custom_name: str | None = None,
 ) -> library_model.LibraryAgent:
     """Adds a marketplace agent to the user's library.
 
@@ -1509,6 +1511,9 @@ async def add_store_agent_to_library(
     and an existing entry in another organization raises
     ``LibraryAgentInAnotherOrganizationError`` rather than being restored.
 
+    With ``custom_name`` (non-blank), overrides the listing's published title on
+    the saved library entry.
+
     See also: `add_store_agent_to_library_as_admin()` which uses
     `get_graph_as_admin` to bypass marketplace status checks for admin review.
     """
@@ -1519,6 +1524,7 @@ async def add_store_agent_to_library(
         track_listing_added=track_listing_added,
         organization_id=organization_id,
         team_id=team_id,
+        custom_name=custom_name,
     )
 
 
@@ -1554,12 +1560,14 @@ async def _add_store_agent_to_library(
     track_listing_added: bool,
     organization_id: str | None = None,
     team_id: str | None = None,
+    custom_name: str | None = None,
 ) -> library_model.LibraryAgent:
     logger.debug(
         "Adding agent from store listing version #%s to library for user #%s",
         store_listing_version_id,
         user_id,
     )
+    normalized_name = normalize_custom_name(custom_name)
     store_listing_version = await resolve_store_version_for_library(
         store_listing_version_id, admin=False, tx=tx
     )
@@ -1567,7 +1575,10 @@ async def _add_store_agent_to_library(
         # The transactional path upserts instead, so an existing entry is
         # restored atomically with the caller's other writes.
         existing = await restore_existing_library_agent(
-            store_listing_version, user_id, organization_id=organization_id
+            store_listing_version,
+            user_id,
+            organization_id=organization_id,
+            custom_name=normalized_name,
         )
         if existing is not None:
             return existing
@@ -1581,6 +1592,7 @@ async def _add_store_agent_to_library(
         tx=tx,
         organization_id=organization_id,
         team_id=team_id,
+        custom_name=normalized_name,
     )
     if track_listing_added:
         track_listing_added_to_library(
