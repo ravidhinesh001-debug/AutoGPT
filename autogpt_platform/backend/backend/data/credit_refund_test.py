@@ -25,7 +25,11 @@ from backend.data import credit as credit_module
 from backend.data.credit import UsageTransactionMetadata, UserCredit
 from backend.util.exceptions import InsufficientBalanceError
 from backend.util.json import SafeJson
-from backend.util.test import SpinTestServer
+from backend.util.test import (
+    SpinTestServer,
+    drop_verified_identity,
+    seed_verified_identity,
+)
 
 credit_system = UserCredit()
 WEBHOOK_SECRET = "whsec_refund_update_test_only"
@@ -66,6 +70,10 @@ async def setup_test_user_with_topup(charged_cents: int | None = None):
             "name": "Refund Test User",
         }
     )
+    # A refund is refused without a proven address, as it is in production.
+    await seed_verified_identity(
+        REFUND_TEST_USER_ID, f"{REFUND_TEST_USER_ID}@example.com"
+    )
 
     # Create user balance
     await UserBalance.prisma().create(
@@ -103,6 +111,7 @@ async def cleanup_test_user():
     await CreditTransaction.prisma().delete_many(where={"userId": REFUND_TEST_USER_ID})
     await UserBalance.prisma().delete_many(where={"userId": REFUND_TEST_USER_ID})
     await User.prisma().delete_many(where={"id": REFUND_TEST_USER_ID})
+    await drop_verified_identity(REFUND_TEST_USER_ID)
 
 
 @pytest.mark.asyncio(loop_scope="session")
