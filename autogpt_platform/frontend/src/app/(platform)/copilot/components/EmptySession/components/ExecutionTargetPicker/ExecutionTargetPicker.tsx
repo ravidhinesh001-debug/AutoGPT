@@ -3,12 +3,18 @@
 import { LocalPCWarning } from "@/app/(platform)/copilot/components/LocalPCWarning/LocalPCWarning";
 import { Button } from "@/components/atoms/Button/Button";
 import { Text } from "@/components/atoms/Text/Text";
-import { Folder01Icon } from "@hugeicons/core-free-icons";
-import { useState } from "react";
+import {
+  Cancel01Icon,
+  Folder01Icon,
+  FolderAddIcon,
+} from "@hugeicons/core-free-icons";
+import { useEffect, useState } from "react";
 import { ConnectComputerDialog } from "./components/ConnectComputerDialog/ConnectComputerDialog";
 import { LocalFolderPicker } from "./components/LocalFolderPicker/LocalFolderPicker";
+import { ProjectMenu } from "./components/ProjectMenu/ProjectMenu";
 import { RunOnMenu } from "./components/RunOnMenu/RunOnMenu";
 import { folderName } from "./helpers";
+import { MAX_CHAT_FOLDERS } from "@/app/(platform)/copilot/store";
 import { useAnotherComputer } from "./useAnotherComputer";
 import { useExecutionTargetPicker } from "./useExecutionTargetPicker";
 
@@ -33,6 +39,31 @@ export function ExecutionTargetPicker() {
         }
       : null;
   const displayPath = target.kind === "local" ? target.displayPath : null;
+  const projectID = target.kind === "local" ? (target.projectID ?? null) : null;
+  const projectName =
+    target.kind === "local" ? (target.projectName ?? null) : null;
+  const extraFolders =
+    target.kind === "local" ? (target.extraFolders ?? []) : [];
+  const [isAddingFolder, setAddingFolder] = useState(false);
+  const canAddFolder =
+    isLocal && !!displayPath && extraFolders.length + 1 < MAX_CHAT_FOLDERS;
+  const isFolderPickerOpen =
+    isFolderDialogOpen || (isLocal && warningResolved && isAddingFolder);
+
+  // The add-folder mode belongs to the primary folder it was opened for: if
+  // that selection or its connection goes, the next pick is a primary again.
+  const connectionKey =
+    target.kind === "local"
+      ? `${target.machineID ?? ""}:${target.connectionID ?? ""}`
+      : "";
+  useEffect(() => {
+    setAddingFolder(false);
+  }, [displayPath, connectionKey]);
+
+  function handleFolderPickerOpenChange(open: boolean) {
+    picker.setOpen(open);
+    if (!open) setAddingFolder(false);
+  }
 
   function handleUseComputer(machineID: string) {
     picker.setSetupOpen(false);
@@ -59,25 +90,81 @@ export function ExecutionTargetPicker() {
               aria-hidden="true"
               className="h-4 w-px shrink-0 bg-separator"
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="row"
-              tone="quiet"
-              leadingIcon={Folder01Icon}
-              title={displayPath ?? undefined}
-              aria-label={
-                displayPath
-                  ? `Folder: ${displayPath}. Change folder`
-                  : "Choose folder"
-              }
-              onClick={() => picker.setOpen(true)}
-              className="min-w-0 shrink"
-            >
-              <span className="min-w-0 truncate">
-                {displayPath ? folderName(displayPath) : "Choose folder"}
+            {chosen ? (
+              <ProjectMenu
+                projects={picker.projects}
+                chosenID={projectID}
+                chosenName={projectName}
+                isLoading={picker.isLoadingProjects}
+                isError={picker.isProjectsError}
+                onRetry={() => void picker.retryProjects()}
+                onOpenChange={picker.setProjectMenuOpen}
+                onSelect={picker.selectProject}
+                onClear={picker.clearProject}
+              />
+            ) : null}
+            {projectID ? null : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="row"
+                tone="quiet"
+                leadingIcon={Folder01Icon}
+                title={displayPath ?? undefined}
+                aria-label={
+                  displayPath
+                    ? `Folder: ${displayPath}. Change folder`
+                    : "Choose folder"
+                }
+                onClick={() => picker.setOpen(true)}
+                className="min-w-0 shrink"
+              >
+                <span className="min-w-0 truncate">
+                  {displayPath ? folderName(displayPath) : "Choose folder"}
+                </span>
+              </Button>
+            )}
+            {extraFolders.map((folder) => (
+              <span
+                key={folder.directoryRef}
+                className="inline-flex min-w-0 shrink items-center"
+              >
+                <Text
+                  as="span"
+                  variant="small"
+                  tone="secondary"
+                  title={folder.displayPath}
+                  className="min-w-0 truncate"
+                >
+                  + {folderName(folder.displayPath)}
+                </Text>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  tone="quiet"
+                  leadingIcon={Cancel01Icon}
+                  aria-label={`Remove folder ${folder.displayPath}`}
+                  onClick={() => picker.removeExtraFolder(folder.directoryRef)}
+                />
               </span>
-            </Button>
+            ))}
+            {canAddFolder ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="row"
+                tone="quiet"
+                leadingIcon={FolderAddIcon}
+                aria-label="Add another folder"
+                onClick={() => {
+                  setAddingFolder(true);
+                  picker.setOpen(true);
+                }}
+              >
+                <span className="shrink-0">Add folder</span>
+              </Button>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -109,23 +196,33 @@ export function ExecutionTargetPicker() {
             ? `${target.machineID ?? "none"}:${target.connectionID ?? "none"}`
             : "cloud"
         }
-        isOpen={isFolderDialogOpen}
+        isOpen={isFolderPickerOpen}
         machines={picker.machines}
         selectedMachineID={chosen?.machineID ?? null}
         selectedMachineLabel={chosen?.label ?? null}
         isLoadingMachines={picker.isLoadingMachines}
         isMachinesError={picker.isMachinesError}
         isRefreshingMachines={picker.isRefreshingMachines}
-        onOpenChange={picker.setOpen}
+        onOpenChange={handleFolderPickerOpenChange}
         onRefreshMachines={() => void picker.retryMachines()}
-        onSelectDirectory={(machine, browseID, directory) =>
+        onSelectDirectory={(machine, browseID, directory) => {
+          if (isAddingFolder && displayPath) {
+            setAddingFolder(false);
+            picker.addExtraFolder(
+              machine,
+              browseID,
+              directory.directory_ref,
+              directory.path,
+            );
+            return;
+          }
           picker.selectDirectory(
             machine,
             browseID,
             directory.directory_ref,
             directory.path,
-          )
-        }
+          );
+        }}
         onStale={picker.invalidateDirectorySelection}
       />
 
