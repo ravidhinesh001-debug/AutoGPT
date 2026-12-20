@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 import autogpt_libs.auth as autogpt_auth_lib
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Security, status
@@ -281,6 +281,7 @@ async def execute_preset(
     credential_inputs: dict[str, CredentialsMetaInput] = Body(
         ..., embed=True, default_factory=dict
     ),
+    step_credential_fields: Annotated[list[str] | None, Body(embed=True)] = None,
 ) -> GraphExecutionMeta:
     """
     Execute a preset given graph parameters, returning the execution ID on success.
@@ -290,6 +291,7 @@ async def execute_preset(
         user_id: ID of the authenticated user.
         inputs: Optionally, inputs to override the preset for execution.
         credential_inputs: Optionally, credentials to override the preset for execution.
+        step_credential_fields: Fields expected to use the workflow's per-step keys.
 
     Returns:
         GraphExecutionMeta: Object representing the created execution.
@@ -304,6 +306,16 @@ async def execute_preset(
             detail=f"Preset #{preset_id} not found",
         )
     refuse_direct_run(preset)
+
+    # A preset edited in another tab may now override the step keys shown
+    # in the form. Check the same snapshot that supplies the run's inputs.
+    if step_credential_fields and not preset.credentials.keys().isdisjoint(
+        step_credential_fields
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Template credentials changed. Reload the template before starting.",
+        )
 
     # Merge input overrides with preset inputs
     merged_node_input = preset.inputs | inputs

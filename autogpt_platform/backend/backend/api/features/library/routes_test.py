@@ -135,6 +135,29 @@ def test_create_preset_from_run_without_saved_credentials_returns_400(
     assert "can't be turned into a preset" in response.json()["detail"]
 
 
+def test_execute_rejects_a_new_preset_override_for_saved_step_keys(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    app.dependency_overrides[enforce_payment_paywall] = lambda: None
+    routes = "backend.api.features.library.routes.presets"
+    mocker.patch(
+        f"{routes}.db.get_preset",
+        new_callable=AsyncMock,
+        return_value=mocker.MagicMock(
+            credentials={"llm": {"id": "new"}}, webhook_id=None, webhook=None
+        ),
+    )
+    add = mocker.patch(f"{routes}.add_graph_execution", new_callable=AsyncMock)
+
+    response = client.post(
+        "/presets/p-1/execute", json={"step_credential_fields": ["llm"]}
+    )
+
+    assert response.status_code == 409
+    assert "Template credentials changed" in response.json()["detail"]
+    add.assert_not_awaited()
+
+
 def test_execute_a_webhook_triggered_preset_returns_400(
     mocker: pytest_mock.MockFixture,
 ) -> None:
@@ -566,8 +589,10 @@ def test_executing_a_preset_checks_the_role_where_the_preset_lives(
     add.assert_not_awaited()
 
 
+@pytest.mark.parametrize("body", [{}, {"step_credential_fields": ["llm"]}])
 def test_executing_an_untagged_preset_checks_the_role_the_request_names(
     mocker: pytest_mock.MockFixture,
+    body: dict,
 ) -> None:
     app.dependency_overrides[enforce_payment_paywall] = lambda: None
     mocker.patch(
@@ -598,9 +623,11 @@ def test_executing_an_untagged_preset_checks_the_role_the_request_names(
         ),
     )
 
-    response = client.post("/presets/p-1/execute", json={})
+    response = client.post("/presets/p-1/execute", json=body)
 
     assert response.status_code == 200, response.text
+    add.assert_awaited_once()
+    assert "llm" not in add.await_args.kwargs["graph_credentials_inputs"]
     assert role_check.await_args.args[1:3] == ("test-org", "test-team")
     assert add.await_args.kwargs["organization_id"] == "test-org"
     assert add.await_args.kwargs["team_id"] == "test-team"

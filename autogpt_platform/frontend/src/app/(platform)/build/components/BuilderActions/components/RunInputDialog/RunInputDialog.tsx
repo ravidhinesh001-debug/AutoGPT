@@ -34,7 +34,9 @@ export const RunInputDialog = ({
     credentialFields,
     requiredCredentials,
     nodeCredentials,
+    stepKeyStates,
     clearedFields,
+    canRun,
     handleManualRun,
     handleInputChange,
     openCronSchedulerDialog,
@@ -92,6 +94,7 @@ export const RunInputDialog = ({
                       onCredentialChange={handleCredentialFieldChange}
                       onAutoSelect={handleAutoSelectCredential}
                       nodeCredentials={nodeCredentials}
+                      stepKeyStates={stepKeyStates}
                       clearedFields={clearedFields}
                     />
                   </div>
@@ -130,6 +133,7 @@ export const RunInputDialog = ({
                   size="large"
                   className="group h-fit min-w-0 px-10"
                   onClick={handleManualRun}
+                  disabled={!canRun}
                   loading={isExecutingGraph}
                   data-id="run-input-manual-run-button"
                 >
