@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from backend.api.features.chat.admission import admit_chat_turn
 from backend.api.features.chat.routes import (
     _validate_and_get_writable_session,
+    enforce_expert_turn_budget,
     enforce_model_entitlement,
     enforce_platform_allowance,
 )
@@ -134,6 +135,7 @@ async def _admit(session: ChatSessionInfo, user_id: str) -> None:
         # AutoPilot's tools and never saw the task, so it has nothing to pick
         # up, and the note would reach Microsoft as the user's message.
         raise HTTPException(status_code=409, detail="unsupported_connection")
+    await enforce_expert_turn_budget(user_id, session.expert_id)
 
 
 async def _refuse_if_busy(session_id: str) -> None:
