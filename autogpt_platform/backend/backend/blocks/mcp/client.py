@@ -145,9 +145,12 @@ class MCPCallResult(BaseModel):
 
 
 class MCPClientError(Exception):
-    """Raised when an MCP protocol error occurs."""
+    """Raised when an MCP protocol error occurs. ``code`` is the JSON-RPC
+    error code when the server sent one."""
 
-    pass
+    def __init__(self, message: str, code: int | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 class _Reply(BaseModel):
@@ -207,6 +210,8 @@ class MCPClient:
         self.server_info: dict[str, Any] = {}
         self.server_capabilities: dict[str, Any] = {}
         self._header_params: dict[str, list[HeaderParam]] = {}
+        # Whether the last tools/list reply said more pages follow.
+        self.tools_list_partial = False
 
     def _next_id(self) -> int:
         self._request_id += 1
@@ -329,9 +334,11 @@ class MCPClient:
     def _raise_jsonrpc_error(body: dict[str, Any]) -> NoReturn:
         error = body["error"]
         if isinstance(error, dict):
+            code = error.get("code")
             raise MCPClientError(
                 f"MCP server error [{error.get('code', '?')}]: "
-                f"{error.get('message', 'Unknown error')}"
+                f"{error.get('message', 'Unknown error')}",
+                code=code if isinstance(code, int) else None,
             )
         raise MCPClientError(f"MCP server error: {error}")
 
@@ -501,7 +508,7 @@ class MCPClient:
             )
 
         if reply.status == 404 and code == ERROR_METHOD_NOT_FOUND:
-            raise MCPClientError(f"MCP server does not support {method}")
+            raise MCPClientError(f"MCP server does not support {method}", code=code)
 
         if not reply.response.ok:
             if reply.body and "error" in reply.body:
@@ -840,6 +847,8 @@ class MCPClient:
         are dropped (and logged), as the transport spec requires.
         """
         result = await self._send_request("tools/list")
+        cursor = result.get("nextCursor") if isinstance(result, dict) else None
+        self.tools_list_partial = isinstance(cursor, str) and bool(cursor)
         if not result or "tools" not in result:
             return []
 
