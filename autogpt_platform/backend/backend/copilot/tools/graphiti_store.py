@@ -3,6 +3,11 @@
 import logging
 from typing import Any
 
+from backend.copilot.graphiti.health import (
+    REJECTED_KEY,
+    probe_embedder,
+    setup_problem,
+)
 from backend.copilot.graphiti.ingest import (
     MAX_EPISODE_BODY_BYTES,
     enqueue_episode,
@@ -259,6 +264,20 @@ class MemoryStoreTool(BaseTool):
                     "the same content — split it into smaller, more focused "
                     "memories and store each one separately."
                 ),
+                session_id=session.session_id,
+            )
+
+        # Without a key every queued memory fails later in the background
+        # worker and is lost. Say so now, while the chat can tell the user.
+        problem = setup_problem()
+        if problem is not None:
+            return ErrorResponse(message=problem, session_id=session.session_id)
+        # A key that is set but refused would fail the same way later. The
+        # probe is cached, so this costs at most one tiny embedding a minute.
+        probe = await probe_embedder()
+        if probe.status == "rejected":
+            return ErrorResponse(
+                message=probe.message or REJECTED_KEY,
                 session_id=session.session_id,
             )
 
