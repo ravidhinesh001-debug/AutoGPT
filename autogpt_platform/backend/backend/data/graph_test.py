@@ -4539,6 +4539,22 @@ def test_codex_transport_node_merges_with_autopilot_codex_slot():
     assert slots["codex_oauth2_credentials"] == ({"codex"}, {"oauth2"}, True)
 
 
+def test_unlinked_codex_transport_requires_both_receiving_inputs():
+    graph = _graph_with(
+        [
+            _node("n1", AUTOPILOT_BLOCK_ID, {"transport": "codex_app_server"}),
+            _node("n2", CODEX_CODEGEN_BLOCK_ID, {"transport": "codex_app_server"}),
+        ]
+    )
+    schema = graph.credentials_input_schema
+    assert schema["required"] == ["codex_oauth2_credentials"]
+    field = schema["properties"]["codex_oauth2_credentials"]
+    assert field["credential_bindings"] == [
+        {"node_id": "n1", "field_name": "codex_credentials", "required": True},
+        {"node_id": "n2", "field_name": "credentials", "required": True},
+    ]
+
+
 def test_llm_block_union_is_left_intact_without_model():
     """Remote providers keep their union slot; local Ollama needs no slot."""
     from backend.blocks.llm import AITextGeneratorBlock

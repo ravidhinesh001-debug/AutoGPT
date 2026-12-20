@@ -34,6 +34,7 @@ export const RunInputDialog = ({
     credentialFields,
     requiredCredentials,
     nodeCredentials,
+    stepKeyStates,
     clearedFields,
     canRun,
     handleManualRun,
@@ -93,6 +94,7 @@ export const RunInputDialog = ({
                       onCredentialChange={handleCredentialFieldChange}
                       onAutoSelect={handleAutoSelectCredential}
                       nodeCredentials={nodeCredentials}
+                      stepKeyStates={stepKeyStates}
                       clearedFields={clearedFields}
                     />
                   </div>

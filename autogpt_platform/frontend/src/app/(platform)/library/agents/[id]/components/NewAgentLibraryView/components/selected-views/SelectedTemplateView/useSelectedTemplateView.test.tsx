@@ -741,53 +741,74 @@ test("a key on one step never fills an optional step in a sub-workflow", async (
   );
 });
 
-test("a newly stored key cannot silently override separate step keys", async () => {
-  const { render, key, client } = setupStepTemplate({
-    withOpenAI: true,
-  });
-  server.use(
-    http.get("*/api/graphs/graph-1", () =>
-      HttpResponse.json({
-        version: 1,
-        credentials_input_schema: stepSchema(true, true),
-        nodes: [
-          { id: "0", input_default: { model_credentials: key } },
-          {
-            id: "1",
-            input_default: {
-              model_credentials: { ...key, provider: "openai", id: "personal" },
+test.each(["refetch", "409"])(
+  "a newly stored key cannot silently override separate step keys after %s",
+  async (refresh) => {
+    const { render, key, client } = setupStepTemplate({
+      withOpenAI: true,
+    });
+    server.use(
+      http.get("*/api/graphs/graph-1", () =>
+        HttpResponse.json({
+          version: 1,
+          credentials_input_schema: stepSchema(true, true),
+          nodes: [
+            { id: "0", input_default: { model_credentials: key } },
+            {
+              id: "1",
+              input_default: {
+                model_credentials: {
+                  ...key,
+                  provider: "openai",
+                  id: "personal",
+                },
+              },
             },
-          },
-        ],
-      }),
-    ),
-  );
-  const { result } = render();
-  await waitFor(() =>
-    expect(result.current.usesStepKeys.has("llm")).toBe(true),
-  );
-  server.use(
-    http.get(PRESET_PATH, () =>
-      HttpResponse.json({
-        id: "preset-1",
-        name: "With step",
-        graph_id: "graph-1",
-        graph_version: 1,
-        inputs: {},
-        credentials: { llm: key },
-      }),
-    ),
-  );
-  await act(async () => {
-    await client.refetchQueries();
-  });
-  await waitFor(() =>
-    expect(result.current.template?.credentials.llm).toEqual(key),
-  );
-  expect(result.current.canStart).toBe(false);
-  act(() => result.current.handleStartTask());
-  expect(client.getMutationCache().getAll()).toHaveLength(0);
-});
+          ],
+        }),
+      ),
+    );
+    const { result } = render();
+    await waitFor(() =>
+      expect(result.current.usesStepKeys.has("llm")).toBe(true),
+    );
+    server.use(
+      http.get(PRESET_PATH, () =>
+        HttpResponse.json({
+          id: "preset-1",
+          name: "With step",
+          graph_id: "graph-1",
+          graph_version: 1,
+          inputs: {},
+          credentials: { llm: key },
+        }),
+      ),
+    );
+    if (refresh === "409") {
+      server.use(
+        http.post(`${PRESET_PATH}/execute`, () =>
+          HttpResponse.json(
+            { detail: "Template credentials changed" },
+            { status: 409 },
+          ),
+        ),
+      );
+      act(() => result.current.handleStartTask());
+    } else {
+      await act(async () => {
+        await client.refetchQueries();
+      });
+    }
+    await waitFor(() =>
+      expect(result.current.template?.credentials.llm).toEqual(key),
+    );
+    expect(result.current.canStart).toBe(false);
+    act(() => result.current.handleStartTask());
+    expect(client.getMutationCache().getAll()).toHaveLength(
+      refresh === "409" ? 1 : 0,
+    );
+  },
+);
 
 test("starting with distinct step keys sends no shared override until the user picks one", async () => {
   const { render, key, executions } = setupStepTemplate({ withOpenAI: true });

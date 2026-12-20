@@ -589,8 +589,10 @@ def test_executing_a_preset_checks_the_role_where_the_preset_lives(
     add.assert_not_awaited()
 
 
+@pytest.mark.parametrize("body", [{}, {"step_credential_fields": ["llm"]}])
 def test_executing_an_untagged_preset_checks_the_role_the_request_names(
     mocker: pytest_mock.MockFixture,
+    body: dict,
 ) -> None:
     app.dependency_overrides[enforce_payment_paywall] = lambda: None
     mocker.patch(
@@ -621,9 +623,11 @@ def test_executing_an_untagged_preset_checks_the_role_the_request_names(
         ),
     )
 
-    response = client.post("/presets/p-1/execute", json={})
+    response = client.post("/presets/p-1/execute", json=body)
 
     assert response.status_code == 200, response.text
+    add.assert_awaited_once()
+    assert "llm" not in add.await_args.kwargs["graph_credentials_inputs"]
     assert role_check.await_args.args[1:3] == ("test-org", "test-team")
     assert add.await_args.kwargs["organization_id"] == "test-org"
     assert add.await_args.kwargs["team_id"] == "test-team"

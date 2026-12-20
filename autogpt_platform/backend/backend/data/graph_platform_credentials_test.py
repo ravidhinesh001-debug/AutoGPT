@@ -11,7 +11,14 @@ import pytest
 from backend.blocks._base import Block
 from backend.blocks.exa.search import ExaSearchBlock
 from backend.blocks.exa.websets import ExaCreateWebsetBlock, ExaPreviewWebsetBlock
-from backend.data.graph import BaseGraph, Graph, GraphModel, Node, make_graph_model
+from backend.data.graph import (
+    BaseGraph,
+    Graph,
+    GraphModel,
+    GraphModelWithoutNodes,
+    Node,
+    make_graph_model,
+)
 
 FLAG = "refuses_platform_credentials"
 
@@ -70,6 +77,20 @@ def test_a_refusing_step_marks_a_shared_field_wherever_it_sorts(
     )
 
     assert _exa_field(graph)[FLAG] is True
+
+
+def test_required_single_provider_field_keeps_each_receiving_step():
+    graph = _graph(
+        _node("first", ExaSearchBlock()),
+        sub_graph_nodes=[_node("second", ExaSearchBlock())],
+    )
+
+    assert _exa_field(graph)["credential_bindings"] == [
+        {"node_id": "first", "field_name": "credentials", "required": True},
+        {"node_id": "second", "field_name": "credentials", "required": True},
+    ]
+    outline = GraphModelWithoutNodes.model_validate(graph.model_dump())
+    assert "credential_bindings" not in _exa_field(outline)
 
 
 def test_a_refusing_step_in_a_sub_workflow_marks_the_agents_field():

@@ -14,6 +14,7 @@ import type { LibraryAgentPreset } from "@/app/api/__generated__/models/libraryA
 import type { LibraryAgentPresetUpdatable } from "@/app/api/__generated__/models/libraryAgentPresetUpdatable";
 import { okData } from "@/app/api/helpers";
 import { useToast } from "@/components/molecules/Toast/use-toast";
+import { ApiError } from "@/lib/autogpt-server-api/helpers";
 import { useQueryClient } from "@tanstack/react-query";
 import { useContext, useRef, useState } from "react";
 import { CredentialsProvidersContext } from "@/providers/agent-credentials/credentials-provider";
@@ -215,10 +216,19 @@ export function useSelectedTemplateView({
           }
         }
       },
-      onError: (error: any) => {
+      onError: (error, { presetId }) => {
+        if (error instanceof ApiError && error.status === 409) {
+          // Refresh the stored keys without discarding local edits or retrying the run.
+          void queryClient.invalidateQueries({
+            queryKey: getGetV2GetASpecificPresetQueryKey(presetId),
+          });
+        }
         toast({
           title: "Failed to start task",
-          description: error.message || "An unexpected error occurred.",
+          description:
+            error instanceof Error
+              ? error.message
+              : "An unexpected error occurred.",
           variant: "destructive",
         });
       },

@@ -25,10 +25,12 @@ interface CredentialBinding {
   required: boolean;
 }
 
-export type StepInputs = Map<
-  string,
-  { required: boolean; credential?: CredentialsMetaInput }[]
->;
+interface StepInput {
+  required: boolean;
+  credential?: CredentialsMetaInput;
+}
+
+export type StepInputs = Map<string, StepInput[]>;
 
 /** A field can span sub-workflows and several inputs on the same step. */
 export function getBoundStepInputs(
@@ -165,10 +167,12 @@ export function findNodeCredential(
   allProviders: CredentialsProvidersContextType | null,
 ) {
   const choice = getStepCredentialChoice(schema, nodeCredentials, allProviders);
-  return choice === "per-step" ? undefined : choice;
+  if (!choice || choice === "per-step") return undefined;
+  const hasOneProvider = (schema.credentials_provider ?? []).length <= 1;
+  return hasOneProvider && isSystemCredential(choice) ? undefined : choice;
 }
 
-/** A template can leave distinct step assignments to the executor. */
+/** Distinct step assignments must be left to the executor. */
 export function getStepCredentialChoice(
   schema: CredentialFieldSchema,
   nodeCredentials: CredentialsMetaInput[],
@@ -187,9 +191,28 @@ export function getStepCredentialChoice(
     if (!hasRequiredScopes(choice, schema.credentials_scopes)) return undefined;
   }
   if (choices.size > 1) return "per-step" as const;
-  const [choice] = choices.values();
-  const hasOneProvider = (schema.credentials_provider ?? []).length <= 1;
-  return hasOneProvider && isSystemCredential(choice) ? undefined : choice;
+  return choices.values().next().value;
+}
+
+/** Check every receiving input before allowing a run without a shared key. */
+export function getBoundStepChoice(
+  field: CredentialFieldSchema,
+  bindings: StepInput[],
+  providers: CredentialsProvidersContextType | null,
+) {
+  const required = bindings.filter((input) => input.required);
+  if (!required.length) return "incomplete";
+  if (!bindings.some((input) => input.credential)) return undefined;
+  const keys = new Map<string, CredentialsMetaResponse>();
+  for (const { credential } of required) {
+    const saved =
+      credential && getStepCredentialChoice(field, [credential], providers);
+    if (!saved || saved === "per-step") return "incomplete";
+    keys.set(saved.id, saved);
+  }
+  // A field-wide override would also fill optional inputs.
+  if (keys.size > 1 || required.length < bindings.length) return "per-step";
+  return keys.values().next().value;
 }
 
 /** The saved keys, the platform's included, that fit a field: provider, type, host and scopes. */

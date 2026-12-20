@@ -3,7 +3,7 @@ import {
   type CredentialFieldSchema,
   type StepInputs,
   findOwnCredentialProvider,
-  getStepCredentialChoice,
+  getBoundStepChoice,
   toCredentialsInput,
 } from "@/components/contextual/CredentialsInput/components/CredentialsGroupedView/node-credentials";
 import type { CredentialsMetaInput } from "@/lib/autogpt-server-api/types";
@@ -25,7 +25,7 @@ export function getTemplateFields(
     CredentialFieldSchema & { default?: CredentialsMetaInput }
   >;
   const required = (schema?.required as string[] | undefined) ?? [];
-  // The server validates removed keys on single-provider fields.
+  // Only multi-provider fields require an explicit provider choice here.
   const requiredChoices = required.filter(
     (key) => (fields[key]?.credentials_provider?.length ?? 0) > 1,
   );
@@ -64,20 +64,7 @@ function templateStepChoice(
   // Older graph responses don't identify which steps belong to this field.
   // Never infer a shared override from a flat list of saved keys.
   if (!bindings) return nodeCredentials.length ? "incomplete" : undefined;
-  const required = bindings.filter((input) => input.required);
-  if (!required.length) return "incomplete";
-  const keys: CredentialsMetaInput[] = [];
-  for (const { credential } of required) {
-    if (!credential || !getStepCredentialChoice(field, [credential], providers))
-      return bindings.some((input) => input.credential)
-        ? "incomplete"
-        : undefined;
-    keys.push(credential);
-  }
-  // A field-wide override would also fill optional inputs.
-  return required.length === bindings.length
-    ? getStepCredentialChoice(field, keys, providers)
-    : "per-step";
+  return getBoundStepChoice(field, bindings, providers);
 }
 
 export function getTemplateCredentials({

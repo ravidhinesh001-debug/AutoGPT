@@ -35,6 +35,7 @@ export const useRunInputDialog = ({
   // key, which needs none.
   const {
     nodeCredentials,
+    stepKeyStates,
     credentialValues,
     clearedFields,
     handleCredentialFieldChange,
@@ -147,7 +148,8 @@ export const useRunInputDialog = ({
   }, [credentialsSchema]);
 
   const canRun = credentialFields.every(([key, field]) => {
-    if (!requiredCredentials.has(key)) return true;
+    if (!requiredCredentials.has(key) || stepKeyStates.get(key) === "per-step")
+      return true;
     const selected = credentialValues[key];
     return (
       !!selected?.id &&
@@ -196,6 +198,7 @@ export const useRunInputDialog = ({
     credentialFields,
     requiredCredentials,
     nodeCredentials,
+    stepKeyStates,
     clearedFields,
     inputValues,
     credentialValues,

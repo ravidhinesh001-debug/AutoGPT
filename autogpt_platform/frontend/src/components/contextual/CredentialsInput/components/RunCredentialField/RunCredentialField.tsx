@@ -1,4 +1,5 @@
 import { Select } from "@/components/atoms/Select/Select";
+import { Text } from "@/components/atoms/Text/Text";
 import { CredentialsInput } from "@/components/contextual/CredentialsInput/CredentialsInput";
 import { toDisplayName } from "@/providers/agent-credentials/helper";
 import { type ComponentProps, useId } from "react";
@@ -21,7 +22,18 @@ export function RunCredentialField({
   const id = useId();
   const providers = props.schema.credentials_provider;
   const selected = props.selectedCredentials?.provider;
-  if (providers.length <= 1) return <CredentialsInput {...props} />;
+  if (providers.length <= 1) {
+    if (!usesStepKeys) return <CredentialsInput {...props} />;
+    return (
+      <div className="space-y-2">
+        <Text variant="body-sm" role="status">
+          Using saved step keys. Choose a {toDisplayName(providers[0])} key to
+          override them.
+        </Text>
+        <CredentialsInput {...props} showTitle={false} autoSelect={false} />
+      </div>
+    );
+  }
 
   const provider = [selected, fallbackProvider].find(
     (name) => name && providers.includes(name),

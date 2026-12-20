@@ -36,6 +36,7 @@ type Props = {
   onPickerChange?: (key: string, value?: CredentialsMetaInput) => void;
   /** The credentials picked on the workflow's steps; a field starts on the user's own key among them. */
   nodeCredentials?: CredentialsMetaInput[];
+  stepKeyStates?: ReadonlyMap<string, "per-step" | "incomplete">;
   /** The steps' keys couldn't be read: a field the user has a key of their own for is left for them to pick. */
   nodeCredentialsUnknown?: boolean;
   /** Fields the user set to none: nothing fills them again. */
@@ -53,6 +54,7 @@ export function CredentialsGroupedView({
   onAutoSelect,
   onPickerChange,
   nodeCredentials = NO_NODE_CREDENTIALS,
+  stepKeyStates,
   nodeCredentialsUnknown = false,
   clearedFields = NO_CLEARED_FIELDS,
   fieldsToPick = NO_FIELDS_TO_PICK,
@@ -70,6 +72,7 @@ export function CredentialsGroupedView({
     onCredentialChange,
     onAutoSelect,
     nodeCredentials,
+    stepKeyStates,
     nodeCredentialsUnknown,
     clearedFields,
     fieldsToPick,
@@ -84,14 +87,17 @@ export function CredentialsGroupedView({
     return (
       <RunCredentialField
         key={key}
+        usesStepKeys={stepKeyStates?.get(key) === "per-step"}
         providerLabel={providerLabels.get(key)}
         schema={{ ...schema, discriminator: undefined }}
         fallbackProvider={
-          providers[key] ?? pickerSchema?.credentials_provider[0]
+          stepKeyStates?.has(key)
+            ? undefined
+            : (providers[key] ?? pickerSchema?.credentials_provider[0])
         }
         onProviderChange={(provider) => {
           setProviders((current) => ({ ...current, [key]: provider }));
-          if (inputCredentials?.[key]?.provider)
+          if (inputCredentials?.[key]?.provider || stepKeyStates?.has(key))
             handleFieldChange(key, undefined);
         }}
         selectedCredentials={inputCredentials?.[key]}
