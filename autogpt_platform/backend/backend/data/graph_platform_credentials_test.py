@@ -11,6 +11,8 @@ import pytest
 from backend.blocks._base import Block
 from backend.blocks.exa.search import ExaSearchBlock
 from backend.blocks.exa.websets import ExaCreateWebsetBlock, ExaPreviewWebsetBlock
+from backend.blocks.google.calendar import GoogleCalendarReadEventsBlock
+from backend.blocks.google.gmail import GmailReadBlock
 from backend.data.graph import (
     BaseGraph,
     Graph,
@@ -99,7 +101,26 @@ def test_a_refusing_step_in_a_sub_workflow_marks_the_agents_field():
         sub_graph_nodes=[_node("webset", ExaCreateWebsetBlock())],
     )
 
-    assert _exa_field(graph)[FLAG] is True
+    field = _exa_field(graph)
+    assert field[FLAG] is True
+    assert {b["node_id"]: b[FLAG] for b in field["credential_bindings"]} == {
+        "search": False,
+        "webset": True,
+    }
+
+
+def test_saved_google_keys_need_only_their_own_steps_scopes():
+    graph = _graph(
+        _node("mail", GmailReadBlock()),
+        _node("calendar", GoogleCalendarReadEventsBlock()),
+    )
+    mail = "https://www.googleapis.com/auth/gmail.readonly"
+    calendar = "https://www.googleapis.com/auth/calendar.readonly"
+    field = graph.credentials_input_schema["properties"]["google_oauth2_credentials"]
+    assert set(field["credentials_scopes"]) == {mail, calendar}
+    assert {
+        b["node_id"]: b["credentials_scopes"] for b in field["credential_bindings"]
+    } == {"mail": [mail], "calendar": [calendar]}
 
 
 def _exa_field(graph: GraphModel) -> dict[str, Any]:

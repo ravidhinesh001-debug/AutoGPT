@@ -722,23 +722,34 @@ def _credential_bindings(
     nodes: Mapping[str, Node],
     node_field_pairs: Iterable[tuple[str, str]],
     linked_inputs: set[tuple[str, str]],
+    aggregate: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
     """Keep the exact input slots, including empty ones, without exposing keys."""
     bindings = []
     for node_id, field_name in sorted(node_field_pairs):
         node = nodes.get(node_id)
-        required = True
+        binding: dict[str, Any] = {
+            "node_id": node_id,
+            "field_name": field_name,
+            "required": True,
+        }
         if node is not None:
             field = node.block.input_schema.get_credentials_fields_info().get(
                 field_name
             )
             if field:
-                required = _slot_requires_credentials(
+                binding["required"] = _slot_requires_credentials(
                     node, field_name, field, linked_inputs
                 )
-        bindings.append(
-            {"node_id": node_id, "field_name": field_name, "required": required}
-        )
+                # A shared override must satisfy every step. Saved keys only
+                # need their own step's requirements, including an empty set.
+                if aggregate.get("credentials_scopes"):
+                    binding["credentials_scopes"] = sorted(field.required_scopes or ())
+            if aggregate.get("refuses_platform_credentials"):
+                binding["refuses_platform_credentials"] = (
+                    node.block.refuses_platform_credentials_for(node.input_default)
+                )
+        bindings.append(binding)
     return bindings
 
 
@@ -880,7 +891,7 @@ class GraphModel(Graph, GraphMeta):
                 and (len(providers) > 1 or len(node_field_pairs) > 1)
             ):
                 field_schema["credential_bindings"] = _credential_bindings(
-                    nodes_by_id, node_field_pairs, linked_inputs
+                    nodes_by_id, node_field_pairs, linked_inputs, field_schema
                 )
 
             # Ensure field schema is well-formed

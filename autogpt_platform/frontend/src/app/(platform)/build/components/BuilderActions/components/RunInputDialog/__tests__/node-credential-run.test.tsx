@@ -7,7 +7,9 @@ import {
   getPostV1ExecuteGraphAgentResponseMock,
 } from "@/app/api/__generated__/endpoints/graphs/graphs.msw";
 import { server } from "@/mocks/mock-server";
-import CredentialsProvider from "@/providers/agent-credentials/credentials-provider";
+import CredentialsProvider, {
+  CredentialsProvidersContext,
+} from "@/providers/agent-credentials/credentials-provider";
 import { act, render, screen, waitFor } from "@/tests/integrations/test-utils";
 import userEvent from "@testing-library/user-event";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -100,7 +102,7 @@ function inputsWith(key?: Key) {
     credentials: {
       id: key.id,
       provider: key.provider,
-      type: "api_key",
+      type: key.type,
       title: key.title,
     },
   };
@@ -215,10 +217,24 @@ function mockBuilderRun({
   return executeBodies;
 }
 
-function renderRunDialog(purpose: "run" | "schedule" = "run") {
+function renderRunDialog(
+  purpose: "run" | "schedule" = "run",
+  waitForKey?: Key,
+) {
   function dialog(isOpen: boolean) {
     return (
       <CredentialsProvider>
+        {waitForKey && (
+          <CredentialsProvidersContext.Consumer>
+            {(providers) =>
+              Object.values(providers ?? {}).some((provider) =>
+                provider?.savedCredentials.some(
+                  (key) => key.id === waitForKey.id,
+                ),
+              ) && <span hidden>Saved credentials loaded</span>
+            }
+          </CredentialsProvidersContext.Consumer>
+        )}
         <ReactFlowProvider>
           <RunInputDialog
             isOpen={isOpen}
@@ -484,8 +500,11 @@ test("Manual Run never fills a missing bound step from an unrelated saved key", 
     fieldSchema: boundField(LLM_FIELD_SCHEMA, "scrape-step-0", "scrape-step-1"),
     savedCredentials: [USER_OPENAI_KEY, SECOND_OPENAI_KEY, OPENAI_PLATFORM_KEY],
   });
-  renderRunDialog();
-  await screen.findByRole("combobox", { name: "Provider" });
+  renderRunDialog("run", SECOND_OPENAI_KEY);
+  await screen.findByText("Saved credentials loaded");
+  expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe(
+    "Choose a provider",
+  );
   expect(
     screen.getByRole("button", { name: "Manual Run" }).hasAttribute("disabled"),
   ).toBe(true);
@@ -651,6 +670,65 @@ const USER_EXA_KEY = {
   title: "My Exa key",
   is_system: false,
 };
+
+test("Manual Run keeps separate Gmail and Calendar grants without a shared override", async () => {
+  const grants = ["gmail", "calendar"].map((service) => ({
+    id: service,
+    provider: "google",
+    type: "oauth2",
+    title: service,
+    is_system: false,
+    scopes: [`https://www.googleapis.com/auth/${service}.readonly`],
+  }));
+  const schema = {
+    ...FIRECRAWL_FIELD,
+    credentials_provider: ["google"],
+    credentials_types: ["oauth2"],
+    credentials_scopes: grants.flatMap((grant) => grant.scopes),
+    credential_bindings: grants.map((grant, index) => ({
+      node_id: `scrape-step-${index}`,
+      field_name: "credentials",
+      required: true,
+      credentials_scopes: grant.scopes,
+    })),
+  };
+  const bodies = mockBuilderRun({
+    field: "google_oauth2_credentials",
+    fieldSchema: schema,
+    stepKeys: grants,
+    savedCredentials: grants,
+    systemProviders: [],
+  });
+  renderRunDialog();
+  await screen.findByText(/Using saved step keys/);
+  await userEvent.click(screen.getByRole("button", { name: "Manual Run" }));
+  await waitFor(() => expect(bodies[0]?.credentials_inputs).toEqual({}));
+});
+
+test("Manual Run allows a platform key for Exa Search alongside a personal Websets key", async () => {
+  const schema = boundField(
+    WEBSETS_FIELD_SCHEMA,
+    "scrape-step-0",
+    "scrape-step-1",
+  );
+  const fieldSchema = {
+    ...schema,
+    credential_bindings: schema.credential_bindings.map((binding, index) => ({
+      ...binding,
+      refuses_platform_credentials: index === 1,
+    })),
+  };
+  const bodies = mockBuilderRun({
+    field: WEBSETS_FIELD,
+    fieldSchema,
+    stepKeys: [EXA_PLATFORM_KEY, USER_EXA_KEY],
+    savedCredentials: [EXA_PLATFORM_KEY, USER_EXA_KEY],
+  });
+  renderRunDialog();
+  await screen.findByText(/Using saved step keys/);
+  await userEvent.click(screen.getByRole("button", { name: "Manual Run" }));
+  await waitFor(() => expect(bodies[0]?.credentials_inputs).toEqual({}));
+});
 
 function mockWebsetsBuilderRun(stepKey?: Key) {
   return mockBuilderRun({

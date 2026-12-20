@@ -19,13 +19,18 @@ interface GraphSteps {
   nodes?: Array<{ id?: string; input_default?: Record<string, unknown> }>;
 }
 
-interface CredentialBinding {
+type StepRequirements = Pick<
+  CredentialFieldSchema,
+  "credentials_scopes" | "refuses_platform_credentials"
+>;
+
+interface CredentialBinding extends StepRequirements {
   node_id: string;
   field_name: string;
   required: boolean;
 }
 
-interface StepInput {
+interface StepInput extends StepRequirements {
   required: boolean;
   credential?: CredentialsMetaInput;
 }
@@ -50,10 +55,12 @@ export function getBoundStepInputs(
     if (!field.credential_bindings?.length) continue;
     result.set(
       key,
-      field.credential_bindings.map(({ node_id, field_name, required }) => {
-        const value = inputs.get(node_id)?.[field_name];
+      field.credential_bindings.map((binding) => {
+        const value = inputs.get(binding.node_id)?.[binding.field_name];
         return {
-          required,
+          required: binding.required,
+          credentials_scopes: binding.credentials_scopes,
+          refuses_platform_credentials: binding.refuses_platform_credentials,
           credential: isCredentialsMetaInput(value) ? value : undefined,
         };
       }),
@@ -186,12 +193,20 @@ export function getStepCredentialChoice(
 
   if (choices.size === 0) return undefined;
   for (const choice of choices.values()) {
-    if (schema.refuses_platform_credentials && isSystemCredential(choice))
-      return undefined;
-    if (!hasRequiredScopes(choice, schema.credentials_scopes)) return undefined;
+    if (!meetsRequirements(choice, schema)) return undefined;
   }
   if (choices.size > 1) return "per-step" as const;
   return choices.values().next().value;
+}
+
+function meetsRequirements(
+  key: CredentialsMetaResponse,
+  requirements: StepRequirements,
+) {
+  return (
+    !(requirements.refuses_platform_credentials && isSystemCredential(key)) &&
+    hasRequiredScopes(key, requirements.credentials_scopes)
+  );
 }
 
 /** Check every receiving input before allowing a run without a shared key. */
@@ -204,15 +219,28 @@ export function getBoundStepChoice(
   if (!required.length) return "incomplete";
   if (!bindings.some((input) => input.credential)) return undefined;
   const keys = new Map<string, CredentialsMetaResponse>();
-  for (const { credential } of required) {
+  for (const input of required) {
     const saved =
-      credential && getStepCredentialChoice(field, [credential], providers);
-    if (!saved || saved === "per-step") return "incomplete";
+      input.credential && findSavedCredential(input.credential, providers);
+    if (!saved || !isUnderField(saved, field)) return "incomplete";
+    // Older bindings omit these constraints. Explicit false and [] mean
+    // this step allows a platform key or needs no scopes, respectively.
+    if (
+      !meetsRequirements(saved, {
+        credentials_scopes:
+          input.credentials_scopes ?? field.credentials_scopes,
+        refuses_platform_credentials:
+          input.refuses_platform_credentials ??
+          field.refuses_platform_credentials,
+      })
+    )
+      return "incomplete";
     keys.set(saved.id, saved);
   }
   // A field-wide override would also fill optional inputs.
   if (keys.size > 1 || required.length < bindings.length) return "per-step";
-  return keys.values().next().value;
+  const shared = keys.values().next().value;
+  return shared && meetsRequirements(shared, field) ? shared : "per-step";
 }
 
 /** The saved keys, the platform's included, that fit a field: provider, type, host and scopes. */
