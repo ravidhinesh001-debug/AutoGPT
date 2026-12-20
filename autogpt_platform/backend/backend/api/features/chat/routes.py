@@ -85,6 +85,12 @@ from backend.copilot.expert_kickoff import (
 from backend.copilot.gate.card_approval import record_card_decisions
 from backend.copilot.limit_tracking import track_limit_exceeded, track_turn_cap
 from backend.copilot.llm_attribution import is_impersonated_request
+from backend.copilot.llm_endpoints import (
+    LlmEndpointChoiceError,
+    PublicLlmEndpoint,
+    list_llm_endpoints,
+    resolve_llm_endpoint_choice,
+)
 from backend.copilot.model import (
     CHAT_STATUS_IDLE,
     CHAT_STATUS_RUNNING,
@@ -104,6 +110,7 @@ from backend.copilot.model import (
     get_user_session_groups,
     get_user_sessions,
     update_session_autopilot_mode,
+    update_session_llm_endpoint,
     update_session_llm_route,
     update_session_pinned,
     update_session_title,
@@ -544,6 +551,18 @@ class StreamChatRequest(BaseModel):
         default=None,
         description="The chat's approval mode from this turn on; None keeps "
         "the mode it already has.",
+    )
+    llm_endpoint_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The operator-registered endpoint (see ``GET /llm-endpoints``) "
+        "this chat runs on from this turn on. Leave it out to keep the chat's "
+        "current choice; send null to go back to the deployment's default.",
+    )
+    llm_endpoint_model: str | None = Field(
+        default=None,
+        max_length=200,
+        description="One of the endpoint's models. Defaults to the endpoint's first.",
     )
 
 
@@ -1176,6 +1195,26 @@ def _session_summary(
         source_platform=session.metadata.source_platform,
         is_pinned=session.is_pinned,
         expert_id=session.expert_id,
+    )
+
+
+class LlmEndpointsResponse(BaseModel):
+    endpoints: list[PublicLlmEndpoint]
+
+
+@router.get(
+    "/llm-endpoints",
+    dependencies=[Security(auth.requires_user)],
+)
+async def list_chat_llm_endpoints() -> LlmEndpointsResponse:
+    """The extra OpenAI-compatible endpoints the operator registered.
+
+    Only labels and model names: base URLs and keys never leave the backend.
+    Empty when the deployment has none, in which case chats use the default
+    transport and the picker stays hidden.
+    """
+    return LlmEndpointsResponse(
+        endpoints=[PublicLlmEndpoint.from_endpoint(e) for e in list_llm_endpoints()]
     )
 
 
@@ -2493,6 +2532,62 @@ async def _apply_autopilot_mode(
     session.metadata.autopilot_mode = mode
 
 
+async def _apply_llm_endpoint(
+    session: ChatSessionInfo,
+    user_id: str,
+    request: "StreamChatRequest",
+    *,
+    turn_in_flight: bool = False,
+) -> None:
+    """Persist a changed endpoint pick before the turn is scheduled.
+
+    Not sent (the field is unset) keeps the chat's current choice; ``null``
+    goes back to the deployment's default transport. A turn that is already
+    queued or running reads the chat's endpoint when it starts, so a change
+    is refused while one is in flight rather than redirecting that turn.
+    """
+    if "llm_endpoint_id" not in request.model_fields_set:
+        return
+    meta = session.metadata
+    if request.llm_endpoint_id is None:
+        if meta.llm_endpoint_id is None:
+            return
+        if turn_in_flight:
+            raise HTTPException(
+                status_code=409, detail="llm_endpoint_change_while_turn_in_flight"
+            )
+        endpoint_id, model = None, None
+    else:
+        # An onboarding interview runs on its own route and cannot be pointed
+        # elsewhere; resetting an existing pick (above) stays available.
+        if is_onboarding_interview(session):
+            raise HTTPException(status_code=409, detail=INTERVIEW_NO_CONNECTION_CHANGE)
+        if meta.llm_auth_provider != "platform":
+            raise HTTPException(
+                status_code=422,
+                detail=f"llm_endpoint_unsupported_with_{meta.llm_auth_provider}",
+            )
+        try:
+            endpoint, model = resolve_llm_endpoint_choice(
+                request.llm_endpoint_id, request.llm_endpoint_model
+            )
+        except LlmEndpointChoiceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        endpoint_id = endpoint.id
+        if (endpoint_id, model) == (meta.llm_endpoint_id, meta.llm_endpoint_model):
+            return
+        if turn_in_flight:
+            raise HTTPException(
+                status_code=409, detail="llm_endpoint_change_while_turn_in_flight"
+            )
+    if not await update_session_llm_endpoint(
+        session.session_id, user_id, endpoint_id, model
+    ):
+        raise HTTPException(status_code=404, detail="Session not found")
+    meta.llm_endpoint_id = endpoint_id
+    meta.llm_endpoint_model = model
+
+
 async def _read_paywall_state(user_id: str) -> None:
     """Warm the request's shared reads; enforcement keeps its usual position."""
     with contextlib.suppress(Exception):
@@ -2763,6 +2858,10 @@ async def stream_chat_post(
         is not None
     ):
         turn_in_flight = False
+
+    # After the in-flight read: a pick must not redirect a turn that is queued
+    # or running, since it reads the chat's endpoint when it starts.
+    await _apply_llm_endpoint(session, user_id, request, turn_in_flight=turn_in_flight)
 
     # The text before the files block below: the queue adds its own.
     follow_up_text = message
