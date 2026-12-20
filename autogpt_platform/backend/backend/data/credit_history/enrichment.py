@@ -129,7 +129,7 @@ async def _load_sessions(
             {
                 "OR": [
                     {"organizationId": organization_id},
-                    {"expertId": {"not": None}},
+                    {"NOT": [{"expertId": None}]},
                 ]
             }
         ]
