@@ -26,7 +26,14 @@ export function UsageLimitReachedCard(props: UsageNoticeContext = {}) {
   );
   if (state.isLoading || (!state.experience.blocked && !state.isError))
     return null;
-  const copy = usagePresentation(state.experience, state.offer.usageMultiplier);
+  const copy = usagePresentation(
+    state.experience,
+    state.offer.usageMultiplier,
+    state.isBillingEnabled,
+  );
+  // The server's billing setting could not be read: neither on nor off, so
+  // offer a retry instead of telling the user billing is switched off.
+  const billingFailed = !state.isError && state.isBillingError;
   const isOffer =
     state.isBillingEnabled && state.experience.targetTier && !state.isError;
   const due = formatPaymentDue(state.experience.payment);
@@ -45,7 +52,7 @@ export function UsageLimitReachedCard(props: UsageNoticeContext = {}) {
               ? "Usage temporarily unavailable"
               : copy.eyebrow}
         </Text>
-        {!state.isError && (
+        {!state.isError && state.isBillingEnabled && (
           <Button
             as="NextLink"
             href="/settings/billing"
@@ -78,6 +85,16 @@ export function UsageLimitReachedCard(props: UsageNoticeContext = {}) {
               ? resetSentence
               : copy.description}
       </Text>
+      {!state.isError && billingFailed && (
+        <Text tone="muted" variant="small" leading="5" className="mt-1">
+          We couldn’t check whether plans are available here.
+        </Text>
+      )}
+      {!state.isError && !state.isBillingEnabled && !state.isBillingUnknown && (
+        <Text tone="muted" variant="small" leading="5" className="mt-1">
+          Ask whoever runs this server to raise the usage limits.
+        </Text>
+      )}
       {state.wait && (
         <UsageMeters
           className="mt-4"
@@ -123,7 +140,7 @@ export function UsageLimitReachedCard(props: UsageNoticeContext = {}) {
         <Text tone="subtle" variant="small" leading="4">
           You can keep editing your draft.
         </Text>
-        {state.isError ? (
+        {state.isError || billingFailed ? (
           <Button
             size="small"
             variant="ghost"
