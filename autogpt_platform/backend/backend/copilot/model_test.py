@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock
 
@@ -31,6 +32,7 @@ from .model import (
     ChatSession,
     ChatSessionMetadata,
     LocalExecutionTargetMetadata,
+    LocalFolderGrant,
     PublicChatSessionMetadata,
     Usage,
     _get_session_from_db,
@@ -120,6 +122,8 @@ def test_public_local_session_metadata_redacts_restore_credentials() -> None:
         "machine_id": "machine-1",
         "allowed_root": "/workspace",
         "revision": 2,
+        # A chat with one folder lists one.
+        "folders": [{"folder_id": "f0", "allowed_root": "/workspace"}],
     }
     assert public["llm_auth_provider"] == "codex"
     assert public["llm_credential_id"] == "credential-1"
@@ -130,6 +134,39 @@ def test_public_local_session_metadata_redacts_restore_credentials() -> None:
     assert "root_grant" not in serialized
     assert "root_fingerprint" not in serialized
     assert "directory_ref" not in serialized
+
+
+def test_public_metadata_lists_every_folder_and_never_a_grant() -> None:
+    metadata = ChatSessionMetadata(
+        execution_target=LocalExecutionTargetMetadata(
+            machine_id="machine-1",
+            directory_ref="directory-1",
+            allowed_root="/workspace",
+            root_fingerprint="a" * 64,
+            root_grant="grant-1",
+        ),
+        local_folders=[
+            LocalFolderGrant(
+                folder_id="f1",
+                directory_ref="directory-2",
+                allowed_root="/other",
+                root_fingerprint="b" * 64,
+                root_grant="grant-2",
+            )
+        ],
+    )
+
+    public = PublicChatSessionMetadata.from_internal(metadata).model_dump()
+
+    assert public["execution_target"]["folders"] == [
+        {"folder_id": "f0", "allowed_root": "/workspace"},
+        {"folder_id": "f1", "allowed_root": "/other"},
+    ]
+    assert "grant" not in str(public)
+
+
+def test_a_session_saved_before_folders_existed_has_none() -> None:
+    assert ChatSessionMetadata().local_folders == []
 
 
 def test_public_session_metadata_carries_the_interview_stage() -> None:
@@ -3220,3 +3257,57 @@ async def test_an_inherited_mode_is_stored_as_is_without_the_flag_or_a_lookup(
     assert session.metadata.autopilot_mode == "ask_first"
     flag.assert_not_awaited()
     mock_experts_db.get_autopilot_mode.assert_not_awaited()
+
+
+def _folder(folder_id: str) -> LocalFolderGrant:
+    return LocalFolderGrant(
+        folder_id=folder_id,
+        directory_ref=f"directory-{folder_id}",
+        allowed_root=f"/work/{folder_id}",
+        root_fingerprint="c" * 64,
+        root_grant=f"grant-{folder_id}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_cache_fill_that_overlapped_a_folder_add_does_not_keep_the_old_list(
+    mocker: MockerFixture,
+) -> None:
+    """The fill read the database before the add committed and wrote the cache
+    after the add looked for an entry. The list is read again, and the stale
+    entry is dropped."""
+    session = chat_model.ChatSession.new("user-1", dry_run=False)
+    added = _folder("f1")
+    mocker.patch.object(
+        chat_model, "chat_db"
+    ).return_value.get_chat_session_metadata = mocker.AsyncMock(
+        return_value=SimpleNamespace(
+            metadata=ChatSessionMetadata(local_folders=[added])
+        )
+    )
+    invalidate = mocker.patch.object(
+        chat_model, "invalidate_session_cache", new=mocker.AsyncMock()
+    )
+
+    settled = await chat_model._settle_folders_after_cache_fill(session)
+
+    assert settled.metadata.local_folders == [added]
+    invalidate.assert_awaited_once_with(session.session_id)
+
+
+@pytest.mark.asyncio
+async def test_a_cache_fill_with_the_current_folders_is_left_alone(
+    mocker: MockerFixture,
+) -> None:
+    session = chat_model.ChatSession.new("user-1", dry_run=False)
+    mocker.patch.object(
+        chat_model, "chat_db"
+    ).return_value.get_chat_session_metadata = mocker.AsyncMock(
+        return_value=SimpleNamespace(metadata=ChatSessionMetadata())
+    )
+    invalidate = mocker.patch.object(
+        chat_model, "invalidate_session_cache", new=mocker.AsyncMock()
+    )
+
+    assert await chat_model._settle_folders_after_cache_fill(session) is session
+    invalidate.assert_not_awaited()
