@@ -78,7 +78,7 @@ jobs:
       - name: Exchange the job's OIDC token for a Claude API token
         if: steps.status.outputs.stale == 'true'
         id: claude-token
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           FEDERATION_RULE_ID: fdrl_014famLu1qoTkKJpANHXJP5u
           ORGANIZATION_ID: 4b23652a-56ed-4674-8a1c-6b2f66c8a71c
