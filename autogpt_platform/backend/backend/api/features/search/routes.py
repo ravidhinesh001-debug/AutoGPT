@@ -17,6 +17,7 @@ import autogpt_libs.auth as autogpt_auth_lib
 from fastapi import APIRouter, Query, Security
 
 from backend.api.features.search.hybrid_search import MAX_SEARCH_QUERY_LENGTH
+from backend.api.live_auth import requires_live_resource_permission
 from backend.data.entitlement import enforce_entitlement
 
 from . import service
@@ -55,12 +56,20 @@ async def global_search_endpoint(
         ),
     ),
     user_id: str = Security(autogpt_auth_lib.get_user_id),
+    ctx: autogpt_auth_lib.RequestContext = requires_live_resource_permission(
+        autogpt_auth_lib.OrgAction.VIEW_RESOURCES,
+        autogpt_auth_lib.TeamAction.VIEW_AGENTS,
+    ),
 ) -> GlobalSearchResponse:
     # Only a query makes a paid embedding call; the empty one reads the
     # per-user cache, so it skips the paywall and the QPS cap.
     if q.strip():
-        await enforce_entitlement(user_id)
+        await enforce_entitlement(user_id, ctx.org_id)
         await enforce_global_search_rate_limit(user_id)
     return await service.global_search(
-        query=q, user_id=user_id, per_type_limit=per_type_limit
+        query=q,
+        user_id=user_id,
+        organization_id=ctx.org_id,
+        team_id=ctx.team_id,
+        per_type_limit=per_type_limit,
     )
