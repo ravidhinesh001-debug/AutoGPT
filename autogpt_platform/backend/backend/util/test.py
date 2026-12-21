@@ -11,6 +11,15 @@ from autogpt_libs.auth import get_user_id
 from backend.api.rest_api import AgentServer
 from backend.blocks._base import Block, BlockSchema
 from backend.data import db, redis_client
+from backend.data.account_erasure.database import delete_rows
+from backend.data.account_erasure.marketplace import delete_marketplace
+from backend.data.account_erasure.models import Subject
+from backend.data.account_erasure.other_members import clear_other_members
+from backend.data.account_erasure.preflight import load_subject
+from backend.data.account_erasure.shared_agents import (
+    plan_transfer,
+    transfer_shared_agents,
+)
 from backend.data.block import initialize_blocks
 from backend.data.db_manager import DatabaseManager
 from backend.data.execution import (
@@ -340,3 +349,51 @@ async def retry_once_on_closed_loop(call: Callable[[], Awaitable[_T]]) -> _T:
         if "Event loop is closed" not in str(e):
             raise
         return await call()
+
+
+# The organization tests name by a fixed ID where the organization itself
+# doesn't matter.
+TEST_ORG_ID = "org-test"
+
+
+async def join_test_org(user_id: str, org_id: str = TEST_ORG_ID) -> str:
+    """Make *user_id* an active member of the organization *org_id*, made
+    first if it isn't there, and return its ID. The database refuses a
+    workflow, library entry, preset, folder, expert, API key, listing or
+    webhook whose owner isn't an active member of its organization
+    (migration 20261222120202_tenancy_guards)."""
+    await db.prisma.organization.upsert(
+        where={"id": org_id},
+        data={
+            "create": {"id": org_id, "name": "Test organization", "slug": org_id},
+            "update": {},
+        },
+    )
+    await db.prisma.orgmember.upsert(
+        where={"orgId_userId": {"orgId": org_id, "userId": user_id}},
+        data={
+            "create": {"orgId": org_id, "userId": user_id, "status": "ACTIVE"},
+            "update": {"status": "ACTIVE"},
+        },
+    )
+    return org_id
+
+
+async def erase_account_rows(user_id: str) -> Subject:
+    """What erasing *user_id* hands over and deletes in the database: the
+    account erasure's steps that change rows, in the routine's order
+    (`account_erasure.routine`), without the ones that reach other services
+    or record the request. Tests clean up with it and read back what it
+    leaves."""
+    subject = await load_subject(user_id)
+    plan = await plan_transfer(user_id, leaving=subject.sole_org_ids)
+    subject.shared_graph_ids = plan.graph_ids
+    subject.kept_listing_ids = plan.listing_ids
+    for step in (
+        clear_other_members,
+        transfer_shared_agents,
+        delete_marketplace,
+        delete_rows,
+    ):
+        await step(subject, dry_run=False)
+    return subject
