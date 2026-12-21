@@ -24,6 +24,7 @@ from prisma.models import ChatMessage as PrismaChatMessage
 from prisma.models import ChatSession as PrismaChatSession
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+from backend.copilot.turn_save import TurnSaved, save_final_turn
 from backend.data.db_accessors import chat_db, chat_db_is_local, experts_db, library_db
 from backend.data.graph import GraphSettings
 from backend.data.redis_client import get_redis_async
@@ -1211,6 +1212,7 @@ async def upsert_chat_session(
     session: ChatSession,
     *,
     persist_tenancy: bool = False,
+    on_db_saved: TurnSaved | None = None,
 ) -> ChatSession:
     """Update a chat session in both cache and database.
 
@@ -1237,6 +1239,7 @@ async def upsert_chat_session(
                 existing_message_count,
                 skip_existence_check=existing_message_count > 0,
                 persist_tenancy=persist_tenancy,
+                on_db_saved=on_db_saved,
             )
         except Exception as e:
             logger.error(
@@ -1350,6 +1353,7 @@ async def _save_session_to_db(
     *,
     skip_existence_check: bool = False,
     persist_tenancy: bool = False,
+    on_db_saved: TurnSaved | None = None,
 ) -> None:
     """Save or update a chat session in the database.
 
@@ -1424,7 +1428,11 @@ async def _save_session_to_db(
                 team_id=session.team_id,
                 update_tenancy=True,
             )
-        await db.update_chat_session(**update_kwargs)
+        # A previous flush may already have persisted all messages.
+        await save_final_turn(
+            db.update_chat_session(**update_kwargs),
+            None if new_messages else on_db_saved,
+        )
 
     if new_messages:
         messages_data = []
@@ -1464,11 +1472,16 @@ async def _save_session_to_db(
         # may be stale by the time the rows actually land.  Back-filling with
         # the stale value would desync in-memory ``ChatMessage.sequence`` from
         # the DB, breaking later ``update_message_content_by_sequence`` calls.
-        actual_start = await db.add_chat_messages_batch(
-            session_id=session.session_id,
-            messages=messages_data,
-            start_sequence=existing_message_count,
-            session_fields=fields if rows_carry_fields else None,
+        # Start the signal as soon as the append is acknowledged. Later
+        # stamp repairs and cache writes can still fail or be cancelled.
+        actual_start = await save_final_turn(
+            db.add_chat_messages_batch(
+                session_id=session.session_id,
+                messages=messages_data,
+                start_sequence=existing_message_count,
+                session_fields=fields if rows_carry_fields else None,
+            ),
+            on_db_saved,
         )
         for i, msg in enumerate(new_messages):
             msg.sequence = actual_start + i

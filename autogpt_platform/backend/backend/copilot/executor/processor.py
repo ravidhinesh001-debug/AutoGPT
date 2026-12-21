@@ -1172,6 +1172,15 @@ class CoPilotProcessor:
             set_turn_span(entry.turn_id)
             set_turn_credential_pins(entry.credential_pins)
             turn.engine_started(engine)
+
+            async def on_turn_saved() -> None:
+                # Stop's timeout can close the turn while the engine is still
+                # saving. Only the final write knows when its rows are readable.
+                if cancel.is_set():
+                    await stream_registry.notify_stopped_turn_saved(
+                        entry.session_id, entry.turn_id
+                    )
+
             raw_stream = stream_fn(
                 session_id=entry.session_id,
                 message=entry.message or None,
@@ -1194,6 +1203,7 @@ class CoPilotProcessor:
                 ),
                 credential_lease=credential_lease,
                 session=session,
+                on_turn_saved=on_turn_saved,
             )
             # Surround the driver stream with a silence watchdog so the
             # FE shows escalating ``StreamStatus`` messages during long

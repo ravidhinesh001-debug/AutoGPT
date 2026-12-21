@@ -2576,6 +2576,7 @@ class TestStampPostHogTrace:
         (``ai_spans.stamp_turn_trace_id``). The turn handler is too large to
         drive in a unit test, so pin at the source that the stamp runs before
         the save that persists it."""
+        import ast
         import inspect
 
         from backend.copilot.sdk.service import stream_chat_completion_sdk
@@ -2584,5 +2585,13 @@ class TestStampPostHogTrace:
         stamped_at = src.index(
             "stamp_turn_trace_id(session.messages, pre_turn_message_count)"
         )
-        saved_at = src.index("await asyncio.shield(upsert_chat_session(session))")
+        saved_at = src.index("upsert_chat_session(session, on_db_saved=on_turn_saved)")
         assert stamped_at < saved_at
+        # The SDK must shield the save itself, including the callback path.
+        assert any(
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "asyncio.shield"
+            and "upsert_chat_session(session, on_db_saved=on_turn_saved)"
+            in ast.unparse(node.args[0])
+            for node in ast.walk(ast.parse(src))
+        )
