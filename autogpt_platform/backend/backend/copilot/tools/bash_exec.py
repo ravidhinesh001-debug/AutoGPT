@@ -51,6 +51,7 @@ from backend.copilot.integration_creds import (
     expert_allowed_ids,
     get_github_user_git_identity,
     get_integration_env_vars,
+    get_provider_credential_id,
     grant_to_box,
     placeholder_env,
     placeholder_grants,
@@ -401,6 +402,9 @@ class BashExecTool(BaseTool):
             # empty variables); the ceiling recorded when the box's egress was
             # pinned, enforced by the swap service, is what holds.
             providers = allowed_providers(get_current_permissions())
+            github_allowed = providers is None or "github" in providers
+            github_id = selected.get("github")
+            scopes = (required_scopes or {}).get("github")
             if proxy_address() is not None:
                 grants = await placeholder_grants(
                     user_id,
@@ -422,7 +426,18 @@ class BashExecTool(BaseTool):
                         exc_info=True,
                     )
                 envs.update(placeholder_env(grants))
+                if scopes:
+                    github_id = grants.get("github")
             else:
+                # A shell setup card may select a different account by scope.
+                # Pin it for this command before obtaining the token so a
+                # cache invalidation cannot change its commit attribution.
+                if github_allowed and scopes and not github_id:
+                    github_id = await get_provider_credential_id(
+                        user_id, "github", scopes, allowed_ids=allowed_ids
+                    )
+                    if github_id:
+                        selected = {**selected, "github": github_id}
                 integration_env = await get_integration_env_vars(
                     user_id,
                     required_scopes,
@@ -436,9 +451,9 @@ class BashExecTool(BaseTool):
             # Set git author/committer identity from the user's GitHub profile
             # so commits made in the sandbox are attributed correctly; not for
             # a run whose ceiling leaves GitHub out, which may not use it.
-            if providers is None or "github" in providers:
+            if github_allowed and (github_id or not scopes):
                 git_identity = await get_github_user_git_identity(
-                    user_id, selected.get("github"), allowed_ids=allowed_ids
+                    user_id, github_id, allowed_ids=allowed_ids
                 )
                 if git_identity:
                     envs.update(git_identity)
