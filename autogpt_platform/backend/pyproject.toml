@@ -90,7 +90,7 @@ todoist-api-python = "^4.0.0"
 tweepy = "^4.16.0"
 typesafe-sdk = "0.6.0"
 uvicorn = { extras = ["standard"], version = ">=0.40,<0.54" }
-websockets = "^15.0"
+websockets = ">=15,<17"
 youtube-transcript-api = "^1.2.1"
 yt-dlp = "2026.8.19"
 zerobouncesdk = "^1.1.2"
