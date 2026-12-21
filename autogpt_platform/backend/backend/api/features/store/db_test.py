@@ -447,7 +447,7 @@ def _patch_submission(
     mocker.patch(
         "backend.api.features.store.db.transaction",
         return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mocker.MagicMock()),
+            __aenter__=AsyncMock(return_value=MagicMock(execute_raw=AsyncMock())),
             __aexit__=AsyncMock(return_value=False),
         ),
     )
@@ -463,6 +463,7 @@ def _patch_submission(
             VersionHistoryRow(
                 id=v.id,
                 version=v.version,
+                isAvailable=v.isAvailable,
                 description=v.description,
                 submissionStatus=v.submissionStatus,
             )
@@ -473,6 +474,25 @@ def _patch_submission(
     mock_slv.return_value.create = AsyncMock(return_value=mock_version)
     mock_slv.return_value.update_many = AsyncMock()
     return mock_agent_graph.return_value, mock_slv.return_value
+
+
+def test_description_fallback_ignores_hidden_dependency_text():
+    hidden = VersionHistoryRow(
+        id="hidden",
+        version=2,
+        isAvailable=False,
+        description="Sub-agent of Parent v1",
+        submissionStatus=prisma.enums.SubmissionStatus.APPROVED,
+    )
+    pending = VersionHistoryRow(
+        id="creator",
+        version=1,
+        isAvailable=True,
+        description="Creator text",
+        submissionStatus=prisma.enums.SubmissionStatus.PENDING,
+    )
+    assert db.kept_description([hidden, pending], None, "") == "Creator text"
+    assert db.kept_description([hidden], None, " ") == " "
 
 
 async def _submit(organization_id: str | None = None):
@@ -1915,7 +1935,7 @@ def review_mocks(mocker):
     mocker.patch(
         "backend.api.features.store.db.transaction",
         return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mocker.MagicMock()),
+            __aenter__=AsyncMock(return_value=MagicMock(execute_raw=AsyncMock())),
             __aexit__=AsyncMock(return_value=False),
         ),
     )
@@ -1991,6 +2011,33 @@ async def test_approval_copies_only_valid_recommended_schedules(
     assert (
         graph_db.update.await_args.kwargs["data"]["recommendedScheduleCron"] == expected
     )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("first_listing", [True, False])
+async def test_parent_does_not_publish_over_a_different_new_revision(
+    mocker, first_listing
+):
+    graph = mocker.Mock(id="child", version=1)
+    original = None if first_listing else mocker.Mock(Versions=[])
+    pending = mocker.Mock(
+        id="new",
+        agentGraphVersion=2,
+        submissionStatus=prisma.enums.SubmissionStatus.PENDING,
+    )
+    listing = mocker.Mock(id="listing", Versions=[pending])
+    mocker.patch.object(db, "_lock_submission_version", new=AsyncMock())
+    mocker.patch.object(
+        db,
+        "_sub_agent_listing",
+        new=AsyncMock(side_effect=[(original, []), (listing, [])]),
+    )
+    versions = mocker.patch.object(prisma.models.StoreListingVersion, "prisma")
+    with pytest.raises(ConflictError, match="changed during review"):
+        await db._approve_sub_agent(
+            mocker.MagicMock(), graph, "parent", 1, "user", "org"
+        )
+    versions.assert_not_called()
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -2099,8 +2146,9 @@ async def test_an_approval_versions_its_creators_sub_agent_listing(
 
 
 @pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("approved_while_waiting", [False, True])
 async def test_parent_approval_reuses_an_approved_child_graph_version(
-    mocker, review_mocks
+    mocker, review_mocks, approved_while_waiting
 ):
     _sub_agent_listed_by(mocker, review_mocks, "owner-id")
     child = review_mocks.listing.find_first.return_value
@@ -2121,10 +2169,13 @@ async def test_parent_approval_reuses_an_approved_child_graph_version(
         }
     )
     child.Versions = [pending, approved]
+    if approved_while_waiting:
+        review_mocks.listing.find_first.side_effect = [None, child]
 
     result = await _review(is_approved=True)
 
     assert result.status == prisma.enums.SubmissionStatus.APPROVED
+    review_mocks.slv.create.assert_not_awaited()
     review_mocks.slv.update_many.assert_not_awaited()
     review_mocks.listing.update.assert_awaited_once()
 
