@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import prisma.models
 import pytest
@@ -7,6 +7,15 @@ import pytest
 from backend.api.features.experts import experts_db, scheduling
 from backend.api.features.experts.errors import ExpertScheduleCleanupError
 from backend.util.exceptions import NotFoundError
+
+
+@pytest.fixture(autouse=True)
+def trigger_lock(mocker):
+    context = MagicMock()
+    context.__aenter__.return_value.refresh = AsyncMock(return_value=True)
+    return mocker.patch.object(
+        experts_db, "workflow_trigger_lock", return_value=context
+    )
 
 
 @pytest.mark.asyncio

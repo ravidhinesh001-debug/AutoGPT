@@ -144,6 +144,7 @@ from backend.data.expert_spend import (
     spend_now,
     window_end,
 )
+from backend.data.expert_workflow_lock import workflow_trigger_lock
 from backend.data.onboarding import complete_onboarding_step
 from backend.data.onboarding_steps import OnboardingStep
 from backend.data.user import get_user_by_id
@@ -2717,17 +2718,22 @@ async def remove_workflow(user_id: str, expert_id: str, workflow_id: str) -> lis
     if row is None:
         raise NotFoundError(f"Workflow #{workflow_id} not found on expert")
 
-    if row.scheduleId:
-        await scheduling.delete_workflow_schedule(row.scheduleId, user_id, expert_id)
-    stopped: list[str] = []
-    if row.LibraryAgent is not None:
-        stopped = await scheduling.suspend_workflow_triggers(
-            user_id,
-            expert_id,
-            row.LibraryAgent.agentGraphId,
-            except_schedule_id=row.scheduleId,
-        )
-    await prisma.models.ExpertWorkflow.prisma().delete(where={"id": row.id})
+    async with workflow_trigger_lock(row.id) as lock:
+        if row.scheduleId:
+            await scheduling.delete_workflow_schedule(
+                row.scheduleId, user_id, expert_id
+            )
+        stopped: list[str] = []
+        if row.LibraryAgent is not None:
+            stopped = await scheduling.suspend_workflow_triggers(
+                user_id,
+                expert_id,
+                row.LibraryAgent.agentGraphId,
+                except_schedule_id=row.scheduleId,
+            )
+        if not await lock.refresh():
+            raise ConflictError("Workflow removal was interrupted. Please retry.")
+        await prisma.models.ExpertWorkflow.prisma().delete(where={"id": row.id})
     return stopped
 
 

@@ -129,6 +129,7 @@ from backend.copilot.turn_queue import TurnRefusal, turn_refusal
 from backend.data.api_activity import no_plan_report_enabled
 from backend.data.db_accessors import experts_db, orgs_db
 from backend.data.execution import ExecutionTrigger, GraphExecutionWithNodes
+from backend.data.expert_workflow_lock import workflow_trigger_lock
 from backend.data.memory_schedule import ScopeRunKind
 from backend.data.model import CredentialsMetaInput, GraphInput
 from backend.data.redis_client import get_redis_async
@@ -4285,6 +4286,40 @@ class Scheduler(AppService):
         return running
 
     @expose
+    def resume_expert_schedule(
+        self, user_id: str, workflow_id: str, expected_graph: GraphExecutionJobInfo
+    ) -> bool:
+        """Resume one selected workflow, never a replacement at the same id."""
+        return run_async(
+            self._resume_expert_schedule(user_id, workflow_id, expected_graph),
+            cancel_on_timeout=True,
+        )
+
+    async def _resume_expert_schedule(
+        self, user_id: str, workflow_id: str, expected_graph: GraphExecutionJobInfo
+    ) -> bool:
+        # Acquire at the writer. An RPC delayed past an uninstall must inspect
+        # the current installation, even when the caller has timed out.
+        if not expected_graph.expert_id or not expected_graph.cron:
+            raise NotFoundError("Schedule not found")
+        async with workflow_trigger_lock(workflow_id) as lock:
+            expert = await experts_db().get_expert(user_id, expected_graph.expert_id)
+            if (
+                not expert
+                or expert.is_archived
+                or expert.schedules_paused_at is not None
+                or not any(
+                    w.id == workflow_id and w.graph_id == expected_graph.graph_id
+                    for w in expert.workflows
+                )
+                or not await lock.refresh()
+            ):
+                raise ConflictError("This workflow is no longer active on the expert.")
+            return self._resume_schedule(
+                expected_graph.id, user_id, expected_graph=expected_graph
+            )
+
+    @expose
     def resume_execution_schedule(
         self,
         schedule_id: str,
@@ -4303,8 +4338,29 @@ class Scheduler(AppService):
         ``paused_by_expert_archive`` mark) and otherwise returns False. Every
         resume clears the mark.
         """
+        return self._resume_schedule(
+            schedule_id, user_id, only_if_paused_by_expert_archive
+        )
+
+    def _resume_schedule(
+        self,
+        schedule_id: str,
+        user_id: str,
+        only_if_paused_by_expert_archive: bool = False,
+        *,
+        expected_graph: GraphExecutionJobInfo | None = None,
+    ) -> bool:
         with self._jobstore_locked():
             job, info = self._authorized_job(schedule_id, user_id, action="resume")
+            if expected_graph is not None:
+                # A deleted schedule's id can be reused, even by the same owner.
+                # Compare the selected workflow under the write lock, ignoring
+                # state that a pause, resume or skipped run changes.
+                fields = _GRAPH_CREATE_FIELDS | {"id", "name", "timezone"}
+                if not isinstance(info, GraphExecutionJobInfo) or _as_json(
+                    info.model_dump(mode="json", include=fields)
+                ) != _as_json(expected_graph.model_dump(mode="json", include=fields)):
+                    raise NotFoundError(f"Workflow schedule #{schedule_id} changed.")
             if job.next_run_time is not None:
                 return False
             marked = (
@@ -5997,6 +6053,7 @@ class SchedulerClient(AppServiceClient):
     )
     pause_schedule = endpoint_to_async(Scheduler.pause_execution_schedule)
     resume_schedule = endpoint_to_async(Scheduler.resume_execution_schedule)
+    resume_expert_schedule = endpoint_to_async(Scheduler.resume_expert_schedule)
     mark_runs_skipped = endpoint_to_async(Scheduler.mark_runs_skipped)
     confirm_runs_skipped = endpoint_to_async(Scheduler.confirm_runs_skipped)
     release_runs_skipped = endpoint_to_async(Scheduler.release_runs_skipped)

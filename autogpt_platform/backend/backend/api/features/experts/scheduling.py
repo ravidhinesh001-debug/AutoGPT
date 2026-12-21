@@ -21,7 +21,7 @@ from backend.api.features.experts.errors import (
     BudgetResetFailedError,
     ExpertScheduleCleanupError,
 )
-from backend.api.features.experts.models import ExpertDetachPreview
+from backend.api.features.experts.models import Expert, ExpertDetachPreview
 from backend.copilot import db as chat_db
 from backend.copilot.dream.registry import sync_expert_scope
 from backend.data.expert_spend import (
@@ -466,6 +466,24 @@ async def reattach_expert_triggers(user_id: str, expert_id: str) -> None:
                 f"Failed to resume schedule #{schedule.id} while reviving "
                 f"expert #{expert_id}: {type(e).__name__}: {e}"
             )
+
+
+async def resume_expert_workflow_schedule(
+    user_id: str, expert: Expert, schedule_id: str
+) -> None:
+    """Resume only the workflow the owner chose, even for an unmarked pause."""
+    scheduler = get_scheduler_client()
+    job = await scheduler.get_graph_execution_schedule(schedule_id, user_id=user_id)
+    if not job or not job.cron or job.expert_id != expert.id:
+        raise NotFoundError("Schedule not found")
+    workflow = next((w for w in expert.workflows if w.graph_id == job.graph_id), None)
+    if workflow is None:
+        raise NotFoundError("Schedule not found")
+
+    # A distinct RPC fails closed on schedulers that predate this guard.
+    await scheduler.resume_expert_schedule(
+        user_id=user_id, workflow_id=workflow.id, expected_graph=job
+    )
 
 
 async def pause_expert_schedules(user_id: str, expert_id: str, reason: str) -> bool:

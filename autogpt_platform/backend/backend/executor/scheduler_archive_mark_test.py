@@ -30,6 +30,59 @@ from backend.executor.scheduler_jobstore_test_helpers import (
     sqlite_scheduler,
     stored,
 )
+from backend.util.exceptions import ConflictError, NotFoundError
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state", ["active", "removed", "reinstalled", "paused", "expired"]
+)
+async def test_delayed_resume_checks_the_current_installation(tmp_path, mocker, state):
+    with sqlite_scheduler(tmp_path) as scheduler:
+        args = graph_args().model_copy(update={"expert_id": "expert"})
+        add_graph_job(scheduler, kwargs=args.model_dump(mode="json"))
+        assert pause(scheduler)
+        selected = stored(scheduler)
+        guard = mocker.MagicMock()
+        guard.__aenter__.return_value.refresh = mocker.AsyncMock(
+            return_value=state != "expired"
+        )
+        mocker.patch(
+            "backend.executor.scheduler.workflow_trigger_lock", return_value=guard
+        )
+        workflow = mocker.Mock(
+            id="new" if state == "reinstalled" else "install",
+            graph_id=selected.graph_id,
+        )
+        expert = mocker.Mock(
+            is_archived=False,
+            schedules_paused_at=1 if state == "paused" else None,
+            workflows=[] if state == "removed" else [workflow],
+        )
+        db = mocker.patch("backend.executor.scheduler.experts_db")
+        db.return_value.get_expert = mocker.AsyncMock(return_value=expert)
+        if state == "active":
+            assert await scheduler._resume_expert_schedule(USER, "install", selected)
+            assert stored(scheduler).next_run_time
+        else:
+            with pytest.raises(ConflictError):
+                await scheduler._resume_expert_schedule(USER, "install", selected)
+            assert not stored(scheduler).next_run_time
+
+
+def test_an_expert_resume_never_changes_a_replacement(tmp_path):
+    with sqlite_scheduler(tmp_path) as scheduler:
+        add_graph_job(scheduler)
+        assert pause(scheduler)
+        selected = stored(scheduler)
+        scheduler.scheduler.remove_job(selected.id, jobstore=STORE)
+        replacement = graph_args().model_copy(update={"expert_id": "other"})
+        add_graph_job(scheduler, kwargs=replacement.model_dump(mode="json"))
+
+        assert pause(scheduler)
+        with pytest.raises(NotFoundError):
+            scheduler._resume_schedule(selected.id, USER, expected_graph=selected)
+        assert not stored(scheduler).next_run_time
 
 
 def test_the_archive_marks_a_running_schedule_it_pauses(tmp_path):
