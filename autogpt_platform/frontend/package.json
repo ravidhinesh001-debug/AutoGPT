@@ -150,7 +150,7 @@
     "@storybook/addon-a11y": "9.1.5",
     "@storybook/addon-docs": "9.1.5",
     "@storybook/addon-links": "9.1.5",
-    "@storybook/addon-onboarding": "9.1.5",
+    "@storybook/addon-onboarding": "9.1.21",
     "@storybook/nextjs": "9.1.5",
     "@tailwindcss/postcss": "4.3.3",
     "@tanstack/eslint-plugin-query": "5.91.2",
