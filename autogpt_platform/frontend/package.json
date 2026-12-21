@@ -148,7 +148,7 @@
     "@playwright/test": "1.56.1",
     "@shadcn/lint": "0.1.5",
     "@storybook/addon-a11y": "9.1.5",
-    "@storybook/addon-docs": "9.1.5",
+    "@storybook/addon-docs": "9.1.21",
     "@storybook/addon-links": "9.1.5",
     "@storybook/addon-onboarding": "9.1.5",
     "@storybook/nextjs": "9.1.5",
